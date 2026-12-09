@@ -3,30 +3,97 @@ const params = new URLSearchParams(location.search);
 const category = params.get('c') || '';
 const tokenName = params.get('t') || '';
 
-function drawChart(candles) {
+// The weekly median over all history by default (Fyscher, 2026-11-24); the
+// buttons switch to candles, daily or monthly points, and a shorter period.
+// hidden: legend keys turned off by clicking them, kept across redraws.
+const chartView = { view: 'median', interval: 'week', range: 0, data: null, handle: null, hidden: new Set() };
+
+function drawChart(points, listed) {
   const el = mk.$('as-chart');
-  if (!candles.length || typeof LightweightCharts === 'undefined') {
-    el.innerHTML = '<p class="market-note" style="padding:2rem 0;text-align:center">No sales in the history we have yet.</p>';
+  if (chartView.handle) {
+    chartView.handle.remove();
+    chartView.handle = null;
+  }
+  el.innerHTML = '';
+  el.style.minHeight = '';
+  if (!points.length || typeof LightweightCharts === 'undefined') {
+    el.innerHTML = '<p class="market-note" style="padding:2rem 0;text-align:center">No sales in this period of the history we have.</p>';
     el.style.minHeight = '0';
     return;
   }
-  const chart = LightweightCharts.createChart(el, {
-    height: 340,
-    layout: { background: { color: 'transparent' }, textColor: '#94a3b8' },
-    grid: { vertLines: { color: '#1c1c30' }, horzLines: { color: '#1c1c30' } },
-    rightPriceScale: { borderColor: '#1c1c30' },
-    timeScale: { borderColor: '#1c1c30' },
-  });
-  const series = chart.addCandlestickSeries({
-    upColor: '#10b981', downColor: '#ef4444', borderVisible: false, wickUpColor: '#10b981', wickDownColor: '#ef4444',
-  });
-  series.setData(candles.map(c => ({ time: c.day, open: c.open, high: c.high, low: c.low, close: c.close })));
-  const volume = chart.addHistogramSeries({ priceScaleId: 'vol', color: 'rgba(124, 58, 237, 0.35)', priceFormat: { type: 'volume' } });
-  chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
-  volume.setData(candles.map(c => ({ time: c.day, value: c.volume })));
-  chart.timeScale().fitContent();
-  new ResizeObserver(() => chart.applyOptions({ width: el.clientWidth })).observe(el);
+  chartView.handle = PriceChart.draw(el, points, { view: chartView.view, interval: chartView.interval, listed, height: 340, hidden: chartView.hidden });
 }
+
+function showChart() {
+  const d = chartView.data;
+  const { view, interval, range } = chartView;
+  const points = PriceChart.within(d.series[interval], interval, range);
+  for (const b of document.querySelectorAll('[data-chart]')) b.classList.toggle('active', String(chartView[b.dataset.chart]) === b.dataset.value);
+  mk.$('as-chart-days').textContent = PriceChart.count(points.length, interval);
+  const left = [
+    d.giveaways ? `${d.giveaways} giveaway${d.giveaways === 1 ? '' : 's'} at 1 UPX` : null,
+    d.outliers ? `${d.outliers} sale${d.outliers === 1 ? '' : 's'} far off the price around ${d.outliers === 1 ? 'it' : 'them'} (gifts, dumps, one-off trades)` : null,
+  ].filter(Boolean);
+  mk.$('as-chart-note').textContent = d.salesFrom
+    ? `${PriceChart.describe(view, interval)}${left.length ? ` Left out: ${left.join(' and ')}.` : ''} Sales history starts ${mk.day(d.salesFrom)}${d.listedFrom ? `; listings made before ${mk.day(d.listedFrom)} aren't seen, so the for-sale line can start low` : ''}.`
+    : '';
+  drawChart(points, PriceChart.within(d.listedSeries[interval], interval, range));
+}
+
+for (const b of document.querySelectorAll('[data-chart]')) {
+  b.addEventListener('click', () => {
+    if (!chartView.data) return;
+    const key = b.dataset.chart;
+    chartView[key] = key === 'range' ? Number(b.dataset.value) : b.dataset.value;
+    showChart();
+  });
+}
+
+/* ── Export: each table as a CSV file or an Excel workbook ───
+   Raw values straight from the API response, not the rendered (relative-time,
+   escaped) table cells. */
+function exportRows(table) {
+  const d = chartView.data;
+  if (!d) return null;
+  if (table === 'sales') {
+    return {
+      filename: 'sale-prices', sheet: 'Sale prices',
+      headers: ['When', 'Seller got (UPX)', 'Buyer paid (UPX)', 'Serial'],
+      rows: d.sales.map(s => [s.ts, s.price ?? '', s.buyerPaid ?? '', s.serial ?? '']),
+    };
+  }
+  if (table === 'listed') {
+    return {
+      filename: 'for-sale-now', sheet: 'For sale now',
+      headers: ['Serial', 'Listed since', 'Seller account'],
+      rows: d.listed.map(i => [i.serial, i.since, i.seller]),
+    };
+  }
+  if (table === 'other') {
+    const historyStart = d.salesFrom ? mk.day(d.salesFrom) : 'our history starts';
+    return {
+      filename: 'also-held-by-upland', sheet: 'Also held by Upland',
+      headers: ['Serial', "Why it's there"],
+      rows: d.otherEscrow.map(i => [i.serial, i.kind === 'bundle'
+        ? `Placed on ${i.address ? `${i.address}${i.city ? `, ${i.city}` : ''}` : `property ${i.propertyId}`}, which went up for sale ${i.since}: it comes with the property, not on its own`
+        : i.kind === 'other'
+        ? `Moved on ${i.since} by ${i.seller}, not as a listing`
+        : `In escrow since before ${historyStart}: an older listing, or held by Upland`]),
+    };
+  }
+  return null;
+}
+
+document.addEventListener('click', e => {
+  const btn = e.target.closest('[data-export]');
+  if (!btn) return;
+  const data = exportRows(btn.dataset.table);
+  if (!data) return;
+  const name = (chartView.data.design.display_name || chartView.data.design.token_name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+  const filename = `${name}-${data.filename}`;
+  if (btn.dataset.export === 'csv') mk.exportCSV(filename, data.headers, data.rows);
+  else mk.exportXLSX(filename, data.sheet, data.headers, data.rows);
+});
 
 function render(d) {
   const a = d.design;
@@ -102,12 +169,9 @@ function render(d) {
       </tr>`).join('')
     : '<tr class="table-empty"><td colspan="4">No sales in the history we have yet</td></tr>';
 
-  mk.$('as-chart-days').textContent = `${d.candles.length} days`;
-  mk.$('as-chart-note').textContent = d.salesFrom
-    ? `Daily open, high, low and close of what sellers received, with the number of sales underneath (1 UPX giveaways left out). History starts ${mk.day(d.salesFrom)}.`
-    : '';
   mk.$('as-content').classList.remove('hidden');
-  drawChart(d.candles);
+  chartView.data = d;
+  showChart();
 }
 
 (async () => {

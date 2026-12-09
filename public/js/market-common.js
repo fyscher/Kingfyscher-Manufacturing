@@ -70,4 +70,40 @@ const mk = {
   assetUrl(a) {
     return `/asset.html?c=${encodeURIComponent(a.category)}&t=${encodeURIComponent(a.token_name)}`;
   },
+
+  /** Save `content` as a file via a throwaway link; works without a server round-trip. */
+  downloadBlob(filename, content, type) {
+    const url = URL.createObjectURL(new Blob([content], { type }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
+
+  /** RFC 4180: quote a cell that holds a comma, quote or newline; double any quotes inside. */
+  toCSV(headers, rows) {
+    const cell = v => {
+      const s = v == null ? '' : String(v);
+      return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    return [headers, ...rows].map(r => r.map(cell).join(',')).join('\r\n');
+  },
+
+  /** `headers`: string[]. `rows`: one array of cells per row, same order as headers. */
+  exportCSV(filename, headers, rows) {
+    // A leading BOM so Excel reads the UTF-8 (player account ids, etc.) correctly.
+    mk.downloadBlob(`${filename}.csv`, `\uFEFF${mk.toCSV(headers, rows)}`, 'text/csv;charset=utf-8');
+  },
+
+  /** Needs SheetJS (`XLSX`) loaded on the page; silently does nothing without it. */
+  exportXLSX(filename, sheetName, headers, rows) {
+    if (typeof XLSX === 'undefined') return;
+    const sheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, sheet, sheetName.slice(0, 31)); // Excel's sheet-name limit
+    XLSX.writeFile(book, `${filename}.xlsx`);
+  },
 };

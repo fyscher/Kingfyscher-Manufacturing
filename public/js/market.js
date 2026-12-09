@@ -108,7 +108,7 @@ function cardHtml(a) {
     ? `<img src="${mk.esc(a.image_url)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-initials="${mk.esc(initials(name))}">`
     : `<span class="asset-card__initials">${mk.esc(initials(name))}</span>`;
   return `
-    <a class="asset-card" href="${mk.assetUrl(a)}" target="_blank" rel="noopener" title="${mk.esc(name)}">
+    <a class="asset-card" href="${mk.assetUrl(a)}" title="${mk.esc(name)}">
       <div class="asset-card__art">${art}</div>
       <div class="asset-card__body">
         <div class="asset-card__name">${mk.esc(name)}</div>
@@ -141,7 +141,7 @@ function renderList(d) {
   mk.$('mk-body').innerHTML = d.assets.length
     ? d.assets.map(a => `
       <tr>
-        <td><a href="${mk.assetUrl(a)}" target="_blank" rel="noopener">${mk.esc(a.display_name || a.token_name)}</a></td>
+        <td><a href="${mk.assetUrl(a)}">${mk.esc(a.display_name || a.token_name)}</a></td>
         <td class="muted">${mk.esc(a.categoryLabel)}</td>
         <td class="num ${a.listed ? 'forsale' : 'muted'}">${a.listed ? Number(a.listed).toLocaleString() : '0'}</td>
         <td class="num">${mk.int(a.escrow)}</td>
