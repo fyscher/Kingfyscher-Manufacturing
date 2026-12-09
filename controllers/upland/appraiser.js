@@ -84,11 +84,23 @@ const DAY = 86_400_000;
 // the two don't track together: Manhattan's 18x gap runs on 700-odd sales a
 // year while Los Angeles does 17,000 at a flat 1.3x (verified 2026-12-08) -
 // sorting by volume would bury the exact pattern this chart exists to show.
+// The scan below runs over every bare-land sale in the window - six figures
+// of rows on the real database, ~1.5s of synchronous work that blocks the
+// whole process (better-sqlite3 has no async mode) for every other request
+// meanwhile. The underlying sales don't change between the indexer's hourly
+// refreshes, so a short cache keeps a normal back-and-forth through the tab
+// from re-paying that cost (Fyscher, 2026-12-08).
+const CITY_TRENDS_CACHE_MS = 10 * 60 * 1000;
+const cityTrendsCache = new Map(); // "months:top" -> { at, body }
+
 appraiserRouter.get("/city-trends", (req, res) => {
   const db = appraisalDb();
   if (!db) return res.status(503).json(NO_DATA);
   const months = Math.min(Math.max(Number(req.query.months) || 12, 1), 24);
   const top = Math.min(Math.max(Number(req.query.top) || 20, 1), 40);
+  const cacheKey = `${months}:${top}`;
+  const cached = cityTrendsCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < CITY_TRENDS_CACHE_MS) return res.json(cached.body);
   const since = new Date(Date.now() - months * 30.44 * DAY).toISOString();
   const rows = db.prepare(
     `SELECT city_id AS cityId, substr(ts, 1, 7) AS month, price, mint
@@ -102,10 +114,17 @@ appraiserRouter.get("/city-trends", (req, res) => {
     monthKeys.push(d.toISOString().slice(0, 7));
   }
 
-  const cityName = db.prepare("SELECT MAX(city_name) AS n FROM properties WHERE city_id = ?");
+  // One query for every city's name, not one per sale row (this loop runs over
+  // every bare-land sale in the window, well into six figures on the real
+  // database - a lookup per row froze the whole process for every other
+  // request until it finished, better-sqlite3 being synchronous (Fyscher,
+  // 2026-12-08, caught live: the site hung on a verification pass).
+  const cityNames = new Map(db.prepare(
+    "SELECT city_id AS cityId, MAX(city_name) AS name FROM properties WHERE city_id IS NOT NULL GROUP BY city_id"
+  ).all().map(r => [r.cityId, r.name]));
   const byCity = new Map();
   for (const r of rows) {
-    const name = cityName.get(r.cityId)?.n;
+    const name = cityNames.get(r.cityId);
     if (!name || /^test/i.test(name)) continue;
     if (!byCity.has(r.cityId)) byCity.set(r.cityId, { name, byMonth: new Map(), all: [] });
     const c = byCity.get(r.cityId);
@@ -128,7 +147,9 @@ appraiserRouter.get("/city-trends", (req, res) => {
     .sort((a, b) => b.overallRatio - a.overallRatio)
     .slice(0, top);
 
-  res.json({ months: monthKeys, cities, since });
+  const body = { months: monthKeys, cities, since };
+  cityTrendsCache.set(cacheKey, { at: Date.now(), body });
+  res.json(body);
 });
 
 module.exports = appraiserRouter;
