@@ -417,6 +417,26 @@
           </div>
         </div>
 
+        <!-- Category comparison -->
+        <div class="card" style="margin-bottom:1.25rem">
+          <div class="card-header">
+            <h3 class="card-title">Category comparison</h3>
+            <p id="mc-sub" style="font-size:0.78rem;color:var(--text-muted);margin:0 0 0 auto">Last 30 days</p>
+          </div>
+          <div class="card-body">
+            <div id="mc-charts" style="display:grid;grid-template-columns:1fr 1fr;gap:1.5rem">
+              <div>
+                <div style="font-size:0.78rem;color:var(--text-muted);font-weight:500;margin-bottom:0.5rem">Median price (UPX)</div>
+                <div id="mc-price-bars"></div>
+              </div>
+              <div>
+                <div style="font-size:0.78rem;color:var(--text-muted);font-weight:500;margin-bottom:0.5rem">Trade volume (sales)</div>
+                <div id="mc-volume-bars"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- Price history -->
         <div id="ma-tab-chart">
           <div class="card card--overflow">
@@ -590,6 +610,33 @@
           <div>
             <h2 class="page-title">Property Appraiser</h2>
             <p class="page-subtitle">The property's last sale plus the last sale of each map asset on it. Buildings are noted, not priced.</p>
+          </div>
+        </div>
+
+        <!-- City price/volume heatmap -->
+        <div class="card card--overflow" style="margin-bottom:1.25rem">
+          <div class="card-header" style="flex-wrap:wrap;gap:0.5rem">
+            <div>
+              <h3 class="card-title">Land price by city</h3>
+              <p id="ch-sub" style="font-size:0.78rem;color:var(--text-muted);margin-top:0.15rem">Bare land's sale price as a multiple of what it cost to mint. Cities ranked by that gap, not by how much land they sell.</p>
+            </div>
+            <div style="display:flex;gap:0.5rem;align-items:center">
+              <select id="ch-metric" aria-label="Color by" style="font-size:0.8rem;padding:0.3rem 0.6rem;background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--radius);color:var(--text)">
+                <option value="ratio" selected>Price vs. mint</option>
+                <option value="n">Sales volume</option>
+              </select>
+              <select id="ch-months" aria-label="Window" style="font-size:0.8rem;padding:0.3rem 0.6rem;background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--radius);color:var(--text)">
+                <option value="6">6 months</option>
+                <option value="12" selected>12 months</option>
+                <option value="24">24 months</option>
+              </select>
+            </div>
+          </div>
+          <div class="card-body">
+            <div id="ch-grid-wrap" style="overflow-x:auto">
+              <div id="ch-grid" style="font-size:0.78rem;color:var(--text-muted)">Loading…</div>
+            </div>
+            <div id="ch-legend" style="display:flex;align-items:center;gap:0.5rem;margin-top:0.75rem;font-size:0.72rem;color:var(--text-muted)"></div>
           </div>
         </div>
 

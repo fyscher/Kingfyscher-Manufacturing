@@ -562,5 +562,5 @@ function appraiseProperty(db, propertyId, { picks = [] } = {}) {
 
 module.exports = {
   quantile, weightedQuantile, medianBand, ringsAround, landRatio, landIndex, between,
-  rebuildAppraisalSales, buildRules, refreshAppraisal, fillSaleBundles, designLastSale, designStorePrice, placedRecord, appraiseProperty, MIN_COMPS,
+  rebuildAppraisalSales, buildRules, refreshAppraisal, fillSaleBundles, designLastSale, designStorePrice, placedRecord, appraiseProperty, MIN_COMPS, BARE_UPX,
 };

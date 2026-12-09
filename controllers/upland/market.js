@@ -4,7 +4,7 @@
 // sale prices: what sellers received (p141 - p142).
 const marketRouter = require("express").Router();
 const { indexerDb } = require("../../utils/indexerDb");
-const { flagOutliers, priceSeries, listedOverTime } = require("../../utils/priceSeries");
+const { flagOutliers, priceSeries, listedOverTime, quantile } = require("../../utils/priceSeries");
 const { userExtractor } = require("../../middleware");
 
 // Signed-in only: the asset page names the chain accounts behind listings, and
@@ -62,13 +62,27 @@ const num = v => {
   return v === undefined || v === "" || !Number.isFinite(n) ? null : n;
 };
 
-// GET /api/upland/market/summary -> categories with counts, and how fresh the data is
+// GET /api/upland/market/summary -> categories with counts, median 30-day sale
+// price, and how fresh the data is. Median price needs the raw sales (no
+// per-category price is kept on market_designs, only per-design), so it's a
+// second pass grouped in JS the same way priceSeries.js does its quantiles.
 marketRouter.get("/summary", (_req, res) => {
   const db = indexerDb();
   if (!db) return res.status(503).json(NO_DATA);
+  const since = new Date(Date.now() - 30 * 86400000).toISOString();
+  const pricesByCategory = new Map();
+  for (const { category, price } of db.prepare(
+    "SELECT dg_category AS category, price FROM nft_sales WHERE dg_category != '' AND price > 1 AND ts >= ?"
+  ).iterate(since)) {
+    if (!pricesByCategory.has(category)) pricesByCategory.set(category, []);
+    pricesByCategory.get(category).push(price);
+  }
   const categories = db.prepare(`SELECT category, COUNT(*) AS designs, SUM(listed) AS listed, SUM(escrow) AS escrow,
       SUM(sales_30d) AS sales30d FROM market_designs GROUP BY category ORDER BY designs DESC`).all()
-    .map(c => ({ ...c, label: CATEGORY_LABELS[c.category] || c.category }));
+    .map(c => {
+      const prices = (pricesByCategory.get(c.category) || []).sort((a, b) => a - b);
+      return { ...c, label: CATEGORY_LABELS[c.category] || c.category, medianPrice30d: prices.length ? quantile(prices, 0.5) : null };
+    });
   res.json({ categories, ...freshness(db) });
 });
 
