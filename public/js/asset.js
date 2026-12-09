@@ -5,7 +5,8 @@ const tokenName = params.get('t') || '';
 
 // The weekly median over all history by default (Fyscher, 2026-11-24); the
 // buttons switch to candles, daily or monthly points, and a shorter period.
-const chartView = { view: 'median', interval: 'week', range: 0, data: null, handle: null };
+// hidden: legend keys turned off by clicking them, kept across redraws.
+const chartView = { view: 'median', interval: 'week', range: 0, data: null, handle: null, hidden: new Set() };
 
 function drawChart(points, listed) {
   const el = mk.$('as-chart');
@@ -20,7 +21,7 @@ function drawChart(points, listed) {
     el.style.minHeight = '0';
     return;
   }
-  chartView.handle = PriceChart.draw(el, points, { view: chartView.view, interval: chartView.interval, listed, height: 340 });
+  chartView.handle = PriceChart.draw(el, points, { view: chartView.view, interval: chartView.interval, listed, height: 340, hidden: chartView.hidden });
 }
 
 function showChart() {
@@ -47,6 +48,52 @@ for (const b of document.querySelectorAll('[data-chart]')) {
     showChart();
   });
 }
+
+/* ── Export: each table as a CSV file or an Excel workbook ───
+   Raw values straight from the API response, not the rendered (relative-time,
+   escaped) table cells. */
+function exportRows(table) {
+  const d = chartView.data;
+  if (!d) return null;
+  if (table === 'sales') {
+    return {
+      filename: 'sale-prices', sheet: 'Sale prices',
+      headers: ['When', 'Seller got (UPX)', 'Buyer paid (UPX)', 'Serial'],
+      rows: d.sales.map(s => [s.ts, s.price ?? '', s.buyerPaid ?? '', s.serial ?? '']),
+    };
+  }
+  if (table === 'listed') {
+    return {
+      filename: 'for-sale-now', sheet: 'For sale now',
+      headers: ['Serial', 'Listed since', 'Seller account'],
+      rows: d.listed.map(i => [i.serial, i.since, i.seller]),
+    };
+  }
+  if (table === 'other') {
+    const historyStart = d.salesFrom ? mk.day(d.salesFrom) : 'our history starts';
+    return {
+      filename: 'also-held-by-upland', sheet: 'Also held by Upland',
+      headers: ['Serial', "Why it's there"],
+      rows: d.otherEscrow.map(i => [i.serial, i.kind === 'bundle'
+        ? `Placed on ${i.address ? `${i.address}${i.city ? `, ${i.city}` : ''}` : `property ${i.propertyId}`}, which went up for sale ${i.since}: it comes with the property, not on its own`
+        : i.kind === 'other'
+        ? `Moved on ${i.since} by ${i.seller}, not as a listing`
+        : `In escrow since before ${historyStart}: an older listing, or held by Upland`]),
+    };
+  }
+  return null;
+}
+
+document.addEventListener('click', e => {
+  const btn = e.target.closest('[data-export]');
+  if (!btn) return;
+  const data = exportRows(btn.dataset.table);
+  if (!data) return;
+  const name = (chartView.data.design.display_name || chartView.data.design.token_name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+  const filename = `${name}-${data.filename}`;
+  if (btn.dataset.export === 'csv') mk.exportCSV(filename, data.headers, data.rows);
+  else mk.exportXLSX(filename, data.sheet, data.headers, data.rows);
+});
 
 function render(d) {
   const a = d.design;

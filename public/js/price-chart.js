@@ -5,7 +5,9 @@
      sales (25th to 75th percentile) as dashed lines, sales count underneath.
    - Candles view: open, high, low and close, sales count underneath.
    Both add the median's moving average (about a month: 7 days, 4 weeks or
-   3 months) and how many were listed for sale, on the left axis. */
+   3 months) and how many were listed for sale, on the left axis. Click a
+   legend item to hide that line (Fyscher, 2026-12-08); the caller remembers
+   which are hidden across redraws (a different period, interval or view). */
 const PriceChart = (() => {
   const DAY_MS = 86_400_000;
   const INTERVALS = {
@@ -13,7 +15,7 @@ const PriceChart = (() => {
     week: { name: 'Weekly (Monday to Sunday, UTC)', unit: 'week', average: '4-week average' },
     month: { name: 'Monthly', unit: 'month', average: '3-month average' },
   };
-  const COLORS = { median: '#a78bfa', average: '#38bdf8', band: 'rgba(148, 163, 184, 0.55)', listed: '#f59e0b', volume: 'rgba(124, 58, 237, 0.35)' };
+  const COLORS = { median: '#a78bfa', candle: '#10b981', average: '#38bdf8', band: 'rgba(148, 163, 184, 0.55)', listed: '#f59e0b', volume: 'rgba(124, 58, 237, 0.35)' };
 
   /** The first day of the day's, week's or month's bucket (matches the server's bucketOf). */
   function bucketOf(day, interval) {
@@ -46,30 +48,53 @@ const PriceChart = (() => {
       : `${name} median of what sellers received, its ${average}, and the middle half of sales between the dashed lines.`;
   }
 
-  function legend(view, interval, hasListed) {
-    const line = (color, label, dashed) => `<span style="display:inline-flex;align-items:center;gap:0.35rem"><span style="display:inline-block;width:18px;border-top:2px ${dashed ? 'dashed' : 'solid'} ${color}"></span>${label}</span>`;
-    const items = [
-      view === 'candles' ? line('#10b981', 'Candles') : line(COLORS.median, 'Median'),
-      line(COLORS.average, INTERVALS[interval].average),
-      view === 'candles' ? null : line(COLORS.band, 'Middle half', true),
-      hasListed ? line(COLORS.listed, 'Listed for sale (left axis)') : null,
-      `<span style="display:inline-flex;align-items:center;gap:0.35rem"><span style="display:inline-block;width:10px;height:10px;background:${COLORS.volume}"></span>Sales</span>`,
+  /** The legend's items for this view: each names a key in the series map draw() builds. */
+  function legendItems(view, interval, hasListed) {
+    const lineSwatch = (color, dashed) => `<span style="display:inline-block;width:18px;border-top:2px ${dashed ? 'dashed' : 'solid'} ${color}"></span>`;
+    return [
+      { key: 'price', label: view === 'candles' ? 'Candles' : 'Median', swatch: lineSwatch(view === 'candles' ? COLORS.candle : COLORS.median) },
+      { key: 'average', label: INTERVALS[interval].average, swatch: lineSwatch(COLORS.average) },
+      view === 'candles' ? null : { key: 'band', label: 'Middle half', swatch: lineSwatch(COLORS.band, true) },
+      hasListed ? { key: 'listed', label: 'Listed for sale (left axis)', swatch: lineSwatch(COLORS.listed) } : null,
+      { key: 'volume', label: 'Sales', swatch: `<span style="display:inline-block;width:10px;height:10px;background:${COLORS.volume}"></span>` },
     ].filter(Boolean);
+  }
+
+  /**
+   * The legend bar: a button per item, dimmed when `hidden` has its key. A click
+   * toggles the key in `hidden` and calls `onToggle(key, nowHidden)`.
+   */
+  function legend(items, hidden, onToggle) {
     const el = document.createElement('div');
     el.className = 'price-chart-legend';
     el.style.cssText = 'display:flex;flex-wrap:wrap;gap:0.4rem 1rem;font-size:0.72rem;color:#94a3b8;margin-bottom:0.4rem';
-    el.innerHTML = items.join('');
+    const opacity = key => (hidden.has(key) ? '0.35' : '1');
+    el.innerHTML = items.map(it => `
+      <button type="button" data-legend-key="${it.key}" title="Click to ${hidden.has(it.key) ? 'show' : 'hide'}"
+        style="display:inline-flex;align-items:center;gap:0.35rem;background:none;border:none;padding:0;margin:0;font:inherit;color:inherit;cursor:pointer;opacity:${opacity(it.key)}">
+        ${it.swatch}<span>${it.label}</span>
+      </button>`).join('');
+    el.addEventListener('click', e => {
+      const btn = e.target.closest('[data-legend-key]');
+      if (!btn) return;
+      const key = btn.dataset.legendKey;
+      const nowHidden = !hidden.has(key);
+      if (nowHidden) hidden.add(key); else hidden.delete(key);
+      btn.style.opacity = opacity(key);
+      btn.title = `Click to ${nowHidden ? 'show' : 'hide'}`;
+      onToggle(key, nowHidden);
+    });
     return el;
   }
 
   /**
    * Draw `points` into `el`, with `listed` ({ time, listed }) on the left axis
-   * when given; returns a handle whose remove() tears it down.
+   * when given. `hidden` (a Set of legend keys) starts those lines hidden; pass
+   * the same Set back in on the next draw to keep what the user turned off.
+   * Returns a handle whose remove() tears it down.
    */
-  function draw(el, points, { view = 'median', interval = 'week', listed = [], height = 320, background = 'transparent' } = {}) {
+  function draw(el, points, { view = 'median', interval = 'week', listed = [], height = 320, background = 'transparent', hidden = new Set() } = {}) {
     const hasListed = listed.length > 0;
-    const key = legend(view, interval, hasListed);
-    el.before(key);
     const chart = LightweightCharts.createChart(el, {
       width: el.clientWidth,
       height,
@@ -81,32 +106,49 @@ const PriceChart = (() => {
       crosshair: { mode: 1 },
     });
     const quiet = { priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false };
+    const visible = key => !hidden.has(key);
+    const seriesByKey = {};
+
     if (view === 'candles') {
-      chart.addCandlestickSeries({
+      const candles = chart.addCandlestickSeries({
         upColor: '#10b981', downColor: '#ef4444', borderVisible: false, wickUpColor: '#10b981', wickDownColor: '#ef4444',
-      }).setData(points.map(p => ({ time: p.time, open: p.open, high: p.high, low: p.low, close: p.close })));
+        visible: visible('price'),
+      });
+      candles.setData(points.map(p => ({ time: p.time, open: p.open, high: p.high, low: p.low, close: p.close })));
+      seriesByKey.price = [candles];
     } else {
-      const band = { ...quiet, color: COLORS.band, lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed };
-      chart.addLineSeries(band).setData(points.map(p => ({ time: p.time, value: p.p75 })));
-      chart.addLineSeries(band).setData(points.map(p => ({ time: p.time, value: p.p25 })));
-      chart.addLineSeries({ color: COLORS.median, lineWidth: 2, priceLineVisible: false })
-        .setData(points.map(p => ({ time: p.time, value: p.median })));
+      const band = { ...quiet, color: COLORS.band, lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed, visible: visible('band') };
+      const p75 = chart.addLineSeries(band); p75.setData(points.map(p => ({ time: p.time, value: p.p75 })));
+      const p25 = chart.addLineSeries(band); p25.setData(points.map(p => ({ time: p.time, value: p.p25 })));
+      const median = chart.addLineSeries({ color: COLORS.median, lineWidth: 2, priceLineVisible: false, visible: visible('price') });
+      median.setData(points.map(p => ({ time: p.time, value: p.median })));
+      seriesByKey.band = [p75, p25];
+      seriesByKey.price = [median];
     }
-    chart.addLineSeries({ ...quiet, color: COLORS.average, lineWidth: 2 })
-      .setData(points.filter(p => p.avg != null).map(p => ({ time: p.time, value: p.avg })));
+    const average = chart.addLineSeries({ ...quiet, color: COLORS.average, lineWidth: 2, visible: visible('average') });
+    average.setData(points.filter(p => p.avg != null).map(p => ({ time: p.time, value: p.avg })));
+    seriesByKey.average = [average];
     if (hasListed) {
       // A count never goes below zero: start the left axis there.
       const fromZero = range => (range ? { ...range, priceRange: { ...range.priceRange, minValue: 0 } } : range);
-      chart.addLineSeries({
+      const listedSeries = chart.addLineSeries({
         color: COLORS.listed, lineWidth: 1, priceScaleId: 'left', priceLineVisible: false, priceFormat: { type: 'volume' },
-        autoscaleInfoProvider: original => fromZero(original()),
-      })
-        .setData(listed.map(p => ({ time: p.time, value: p.listed })));
+        autoscaleInfoProvider: original => fromZero(original()), visible: visible('listed'),
+      });
+      listedSeries.setData(listed.map(p => ({ time: p.time, value: p.listed })));
+      seriesByKey.listed = [listedSeries];
     }
-    const volume = chart.addHistogramSeries({ ...quiet, priceScaleId: 'vol', color: COLORS.volume, priceFormat: { type: 'volume' } });
+    const volume = chart.addHistogramSeries({ ...quiet, priceScaleId: 'vol', color: COLORS.volume, priceFormat: { type: 'volume' }, visible: visible('volume') });
     chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
     volume.setData(points.map(p => ({ time: p.time, value: p.volume })));
+    seriesByKey.volume = [volume];
     chart.timeScale().fitContent();
+
+    const key = legend(legendItems(view, interval, hasListed), hidden, (k, nowHidden) => {
+      for (const s of seriesByKey[k] || []) s.applyOptions({ visible: !nowHidden });
+    });
+    el.before(key);
+
     const obs = new ResizeObserver(() => chart.applyOptions({ width: el.clientWidth }));
     obs.observe(el);
     return { remove() { obs.disconnect(); chart.remove(); key.remove(); } };
