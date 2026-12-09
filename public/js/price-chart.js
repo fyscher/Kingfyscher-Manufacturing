@@ -4,15 +4,15 @@
    - Median view (default): the typical price per period, the middle half of
      sales (25th to 75th percentile) as dashed lines, sales count underneath.
    - Candles view: open, high, low and close, sales count underneath.
-   Both add the median's moving average (about a month: 7 days, 4 weeks or
-   3 months) and how many were listed for sale, on the left axis. Click a
-   legend item to hide that line (Fyscher, 2026-12-08); the caller remembers
-   which are hidden across redraws (a different period, interval or view). */
+   Both add the median's moving average (7 days, 6 weeks or 3 months) and how
+   many were listed for sale, on the left axis. Click a legend item to hide
+   that line (Fyscher, 2026-12-08); the caller remembers which are hidden
+   across redraws (a different period, interval or view). */
 const PriceChart = (() => {
   const DAY_MS = 86_400_000;
   const INTERVALS = {
     day: { name: 'Daily', unit: 'day', average: '7-day average' },
-    week: { name: 'Weekly (Monday to Sunday, UTC)', unit: 'week', average: '4-week average' },
+    week: { name: 'Weekly (Monday to Sunday, UTC)', unit: 'week', average: '6-week average' },
     month: { name: 'Monthly', unit: 'month', average: '3-month average' },
   };
   const COLORS = { median: '#a78bfa', candle: '#10b981', average: '#38bdf8', band: 'rgba(148, 163, 184, 0.55)', listed: '#f59e0b', volume: 'rgba(124, 58, 237, 0.35)' };

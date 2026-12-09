@@ -67,10 +67,13 @@ function withoutOutliers(sales) {
   return { kept, excluded: sales.length - kept.length };
 }
 
-// The moving average over the median covers about a month of trend whatever the
-// period: 7 days, 4 weeks or 3 months (a 3-day average on daily points only
-// traces the noise; Fyscher asked for one, 2026-11-24).
-const AVERAGE_PERIODS = { day: 7, week: 4, month: 3 };
+// The moving average over the median: 7 days, 6 weeks or 3 months (a 3-day
+// average on daily points only traces the noise; Fyscher asked for one,
+// 2026-11-24). Weekly widened from 4 to 6 weeks (Fyscher, 2026-12-09): 4 was
+// too twitchy on the chart's default view to read the underlying price
+// against the noise; 6 sits comfortably in a normal viewing window without
+// flattening out real moves.
+const AVERAGE_PERIODS = { day: 7, week: 6, month: 3 };
 
 const round2 = n => Math.round(n * 100) / 100;
 
@@ -84,7 +87,7 @@ function periodsAfter(time, interval, n) {
 
 /**
  * One point per day, week or month that had sales. `avg` is the mean of the
- * medians over the last 7 days / 4 weeks / 3 months, once there's that much history.
+ * medians over the last 7 days / 6 weeks / 3 months, once there's that much history.
  */
 function priceSeries(sales, interval) {
   const buckets = new Map();
