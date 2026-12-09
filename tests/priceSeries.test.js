@@ -1,7 +1,7 @@
 const { test, describe } = require("node:test");
 const assert = require("node:assert");
 
-const { weekStart, bucketOf, withoutOutliers, priceSeries, listedOverTime } = require("../utils/priceSeries");
+const { weekStart, bucketOf, flagOutliers, withoutOutliers, priceSeries, listedOverTime } = require("../utils/priceSeries");
 
 const DAY_MS = 86_400_000;
 const at = (day, hour = 12) => `${day}T${String(hour).padStart(2, "0")}:00:00.000Z`;
@@ -53,6 +53,20 @@ describe("price chart series", () => {
   test("with fewer than 3 sales around it, a sale is kept", () => {
     const sales = [{ ts: at("2026-01-05"), price: 10 }, { ts: at("2026-01-06"), price: 5000 }];
     assert.strictEqual(withoutOutliers(sales).excluded, 0);
+  });
+
+  test("flagOutliers: each sale tagged 'low', 'high' or kept, with what it was judged against (Fyscher, 2026-12-08: so a row's spot in the sales list shows why)", () => {
+    const sales = [];
+    for (let d = 0; d < 56; d++) sales.push({ ts: at(plus("2026-09-07", d)), price: 350 + (d % 5) * 10 });
+    for (let i = 0; i < 40; i++) sales.push({ ts: at("2026-09-23", i % 24), price: 31 }); // a bulk dump
+    sales.push({ ts: at("2026-10-19"), price: 4500 }); // a one-off spike
+    const tagged = flagOutliers(sales);
+    assert.deepStrictEqual([tagged.find(s => s.price === 31).outlier, tagged.find(s => s.price === 31).reference], ["low", 350]);
+    assert.deepStrictEqual([tagged.find(s => s.price === 4500).outlier, tagged.find(s => s.price === 4500).reference], ["high", 350]);
+    assert.deepStrictEqual([tagged.find(s => s.price === 360).outlier, tagged.find(s => s.price === 360).reference], [null, 350]);
+    // Fewer than 3 sales to judge by: no reference, so never flagged either.
+    const thin = [{ ts: at("2026-01-05"), price: 10 }, { ts: at("2026-01-06"), price: 5000 }];
+    assert.deepStrictEqual(flagOutliers(thin).map(s => [s.outlier, s.reference]), [[null, null], [null, null]]);
   });
 
   test("the moving average: mean of the medians over the last 6 weeks (weekly) or 7 days (daily), once there's that much history", () => {

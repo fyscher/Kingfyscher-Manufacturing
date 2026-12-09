@@ -81,9 +81,12 @@
                 </div>
               </div>
             </div>
-            <div class="card-body card-body--flush" style="max-height:520px;overflow-y:auto">
+            <div class="card-body" style="padding-bottom:0">
+              <p class="market-note" id="as-sales-note" style="font-size:0.78rem"></p>
+            </div>
+            <div class="card-body card-body--flush" style="max-height:520px;overflow:auto">
               <table class="table market-table">
-                <thead><tr><th>When</th><th class="num">Seller got</th><th class="num">Buyer paid</th><th class="num">Serial</th></tr></thead>
+                <thead><tr><th>When</th><th class="num">Seller got</th><th class="num">Buyer paid</th><th class="num">Serial</th><th>Buyer</th><th>Seller</th><th>Outlier</th></tr></thead>
                 <tbody id="as-sales-body"></tbody>
               </table>
             </div>
