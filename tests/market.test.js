@@ -80,6 +80,25 @@ before(() => {
   sale.run("s5", "t5", ago(2), 2, 2.1, 10, "7", "seeds", "rose", "buyer5", "erin");
   setCheckpoint(db, "snapshot:nfts", ago(0.5));
   refreshMarket(db);
+
+  // Bare-land sales for the city heatmap. Hightown has fewer sales than Lowtown
+  // but the bigger price-over-mint gap, so sorting by that gap (not by volume)
+  // is the thing under test. Thintown has the biggest gap of all but too few
+  // sales to count; "Test3B" has plenty of sales but is a sandbox city name,
+  // excluded regardless of the numbers (both patterns seen on the real server,
+  // Fyscher, 2026-12-08).
+  const cityProp = db.prepare(`INSERT INTO properties (id, address, city_id, city_name, neighborhood_id, neighborhood_name, mint_price, status, updated_at)
+    VALUES (?, ?, ?, ?, 9, 'n', 1000, 'For sale', 'x')`);
+  const landSale = db.prepare(`INSERT INTO appraisal_sales (global_sequence, property_id, ts, price, currency, mint, city_id, neighborhood_id, buildings, nfts)
+    VALUES (?, ?, ?, ?, 'UPX', ?, ?, 1, 0, 0)`);
+  cityProp.run("900000000101", "1 HIGH ST", 101, "Hightown");
+  cityProp.run("900000000102", "1 LOW ST", 102, "Lowtown");
+  cityProp.run("900000000103", "1 THIN ST", 103, "Thintown");
+  cityProp.run("900000000104", "1 TEST ST", 104, "Test3B");
+  for (let i = 0; i < 35; i++) landSale.run(`h${i}`, "900000000101", ago(1), 5000, 1000, 101);
+  for (let i = 0; i < 60; i++) landSale.run(`l${i}`, "900000000102", ago(1), 1200, 1000, 102);
+  for (let i = 0; i < 5; i++) landSale.run(`t${i}`, "900000000103", ago(1), 9000, 1000, 103);
+  for (let i = 0; i < 35; i++) landSale.run(`x${i}`, "900000000104", ago(1), 9000, 1000, 104);
   db.close();
 });
 
@@ -104,6 +123,11 @@ describe("GET /api/upland/market", () => {
     assert.deepStrictEqual(r.body.categories.map(c => [c.label, c.designs, c.listed, c.escrow]),
       [["Outdoor Decor", 3, 5, 8], ["Seeds", 1, 1, 1]], "a property bundle is in escrow but not listed");
     assert.strictEqual(r.body.salesCount, 5);
+    // Median of the 30-day sales, not an average of each design's own median:
+    // outdoordecor's three bench sales (100, 140, 120) plus the one lamp sale
+    // (900) median to 130; seeds has only the one 2-UPX sale.
+    assert.deepStrictEqual(r.body.categories.map(c => [c.label, c.medianPrice30d]),
+      [["Outdoor Decor", 130], ["Seeds", 2]]);
   });
 
   test("browse: sort, search, filters and paging", async () => {
@@ -195,5 +219,21 @@ describe("GET /api/upland/appraiser", () => {
     assert.deepStrictEqual(r.body.types.map(t => [t.name, t.hoursNeeded, t.minStake, t.maxStake, t.median]), [["Tiny House", 1500000, 50, 72000, 2000]]);
     assert.deepStrictEqual([r.body.types[0].contractN, r.body.types[0].contractMedian], [null, null], "no contract prices yet");
     assert.strictEqual(r.body.stats.usd.upxPerUsd, 6000);
+  });
+
+  test("city-trends: ranked by the price-over-mint gap, not by sale count; thin and sandbox cities dropped", async () => {
+    const r = await get("/api/upland/appraiser/city-trends").expect(200);
+    assert.strictEqual(r.body.months.length, 12, "defaults to a 12-month window");
+    // Lowtown outsells Hightown (60 sales to 35), so this order only comes out
+    // right if cities are ranked by their price gap and not by volume.
+    assert.deepStrictEqual(r.body.cities.map(c => [c.city, c.overallRatio, c.totalSales]),
+      [["Hightown", 5, 35], ["Lowtown", 1.2, 60]],
+      "Thintown (biggest gap, 5 sales) and Test3B (35 sales, sandbox name) are both left out");
+    for (const city of r.body.cities) {
+      const cells = Object.values(city.cells);
+      assert.strictEqual(cells.length, 1, `${city.city}: every sale landed on the same day, so one month bucket`);
+      assert.strictEqual(cells.reduce((n, c) => n + c.n, 0), city.totalSales);
+      assert.strictEqual(cells[0].ratio, city.overallRatio);
+    }
   });
 });
