@@ -988,6 +988,91 @@ document.addEventListener('click', e => {
   if (!e.target.closest('#ap-asset-suggest') && e.target !== apAssetQ) apAssetSuggest.classList.add('hidden');
 });
 
+/* ── Property Appraiser: city heatmap ─────────────────────
+   Bare-land price as a multiple of mint price, by city and month. Sequential,
+   one hue: low recedes toward the dark surface, high pops bright against it
+   (the ramp's anchor flips in dark mode). Steps validated with
+   scripts/validate_palette.js --ordinal against this app's #111120 chart
+   surface - don't hand-pick new ones without re-running it. */
+const CH_RAMP = ['#184f95', '#256abf', '#3987e5', '#6da7ec', '#9ec5f4', '#cde2fb']; // low -> high
+const chState = { data: null };
+
+// Which of the 6 ramp steps a value falls into, by its rank among all cells
+// in the grid (quantile bins) rather than a linear min/max split - a single
+// city like Manhattan running 10x the rest would otherwise wash every other
+// cell into the bottom bucket.
+function chBucket(value, sortedAll) {
+  if (!sortedAll.length) return 0;
+  let lo = 0, hi = sortedAll.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (sortedAll[mid] <= value) lo = mid + 1; else hi = mid; }
+  return Math.min(Math.floor((lo / sortedAll.length) * CH_RAMP.length), CH_RAMP.length - 1);
+}
+
+function chMonthLabel(month) {
+  const [y, m] = month.split('-');
+  return new Date(Number(y), Number(m) - 1, 1).toLocaleDateString(undefined, { month: 'short', year: '2-digit' });
+}
+
+function chValueLabel(metric, v) {
+  return metric === 'ratio' ? `x${v.toFixed(1)}` : Number(v).toLocaleString();
+}
+
+function chRender() {
+  const d = chState.data;
+  if (!d) return;
+  if (!d.cities.length) {
+    $('ch-grid').innerHTML = '<p style="font-size:0.82rem">Not enough bare-land sales yet to compare cities.</p>';
+    $('ch-legend').innerHTML = '';
+    return;
+  }
+  const metric = $('ch-metric').value;
+  const key = metric === 'ratio' ? 'ratio' : 'n';
+  const allValues = d.cities.flatMap(c => Object.values(c.cells).map(cell => cell[key])).sort((a, b) => a - b);
+
+  const cols = `minmax(120px,160px) repeat(${d.months.length}, minmax(34px,1fr))`;
+  const headerCells = d.months.map(m => `<div style="padding:4px 2px;font-size:0.68rem;color:var(--text-muted);text-align:center">${chMonthLabel(m)}</div>`).join('');
+  const rows = d.cities.map(c => {
+    const headline = metric === 'ratio' ? `x${c.overallRatio.toFixed(1)}` : Number(c.totalSales).toLocaleString();
+    const label = `<div style="padding:2px 8px 2px 0;font-size:0.78rem;color:var(--text-secondary);text-align:right;display:flex;justify-content:space-between;gap:6px">
+      <span>${escHtml(c.city)}</span><span style="color:var(--text);font-weight:600;font-variant-numeric:tabular-nums">${headline}</span></div>`;
+    const cells = d.months.map(m => {
+      const cell = c.cells[m];
+      if (!cell) return `<div style="background:var(--bg-elevated);opacity:0.35;border-radius:2px" title="${escHtml(c.city)}, ${chMonthLabel(m)}: too few sales to show"></div>`;
+      const bg = CH_RAMP[chBucket(cell[key], allValues)];
+      return `<div style="background:${bg};border-radius:2px" title="${escHtml(c.city)}, ${chMonthLabel(m)}: price x${cell.ratio.toFixed(2)} of mint, ${cell.n} sale${cell.n === 1 ? '' : 's'}"></div>`;
+    }).join('');
+    return `<div style="display:grid;grid-template-columns:${cols};gap:2px;margin-bottom:2px;align-items:center">${label}${cells}</div>`;
+  }).join('');
+  $('ch-grid').innerHTML = `
+    <div style="display:grid;grid-template-columns:${cols};gap:2px;margin-bottom:4px">
+      <div></div>${headerCells}
+    </div>
+    ${rows}`;
+
+  const edges = Array.from({ length: CH_RAMP.length }, (_, i) => {
+    const lo = allValues[Math.floor((i / CH_RAMP.length) * (allValues.length - 1))];
+    const hi = allValues[Math.floor(((i + 1) / CH_RAMP.length) * (allValues.length - 1))];
+    return `<span style="display:flex;align-items:center;gap:4px"><span style="width:14px;height:14px;border-radius:2px;background:${CH_RAMP[i]};display:inline-block"></span>${chValueLabel(metric, lo)}&ndash;${chValueLabel(metric, hi)}</span>`;
+  }).join('');
+  $('ch-legend').innerHTML = `<span>${metric === 'ratio' ? 'Price as a multiple of mint' : 'Sales that month'}:</span>${edges}`;
+}
+
+async function loadCityHeatmap() {
+  $('ch-grid').innerHTML = 'Loading…';
+  try {
+    chState.data = await apGet(`/api/upland/appraiser/city-trends?months=${$('ch-months').value}`);
+    chRender();
+  } catch (err) {
+    $('ch-grid').innerHTML = `<p style="font-size:0.82rem;color:var(--error)">${escHtml(err.message)}</p>`;
+  }
+}
+
+$('ch-metric').addEventListener('change', chRender);
+$('ch-months').addEventListener('change', loadCityHeatmap);
+document.querySelector('.nav-item[data-section="appraiser"]').addEventListener('click', () => {
+  if (!chState.data) loadCityHeatmap();
+});
+
 /* ── Build Calculator ────────────────────────────────────
    Construction progress is Sparklet-hours: each staked Sparklet adds one an
    hour, so time = hours needed / stake (checked against the chain's own
@@ -1069,6 +1154,50 @@ document.querySelector('.nav-item[data-section="buildcalc"]').addEventListener('
 
 /* ── Map Assets: State ───────────────────────────────────── */
 const maState = { chart: null, asset: null, hidden: new Set() }; // chart: the PriceChart handle; hidden: legend keys turned off
+
+/* ── Map Assets: Category comparison ─────────────────────
+   Median 30-day sale price and trade volume for each of the five tracked
+   categories (/api/upland/market/summary). One hue per chart - the categories
+   are nominal (swapping their order wouldn't change what they mean), so each
+   bar takes the same slot, not a rainbow per category. */
+const mcState = { data: null };
+
+function mcBar(label, value, max, valueLabel, color) {
+  const pct = max > 0 ? Math.max((value / max) * 100, 2) : 0;
+  return `
+    <div style="display:flex;align-items:center;gap:0.6rem;margin-bottom:10px">
+      <div style="width:96px;flex-shrink:0;font-size:0.78rem;color:var(--text-secondary);text-align:right">${escHtml(label)}</div>
+      <div style="flex:1;height:22px">
+        <div style="height:22px;border-radius:0 4px 4px 0;background:${color};width:${pct}%"></div>
+      </div>
+      <div style="width:76px;flex-shrink:0;font-size:0.78rem;color:var(--text);font-weight:600;font-variant-numeric:tabular-nums">${escHtml(valueLabel)}</div>
+    </div>`;
+}
+
+function mcRender() {
+  const cats = mcState.data;
+  if (!cats) return;
+  const byPrice = cats.filter(c => c.medianPrice30d != null).slice().sort((a, b) => b.medianPrice30d - a.medianPrice30d);
+  const maxPrice = byPrice[0]?.medianPrice30d || 0;
+  $('mc-price-bars').innerHTML = byPrice.length
+    ? byPrice.map(c => mcBar(c.label, c.medianPrice30d, maxPrice, maFmtUpx(c.medianPrice30d), 'var(--primary-lt)')).join('')
+    : '<p style="font-size:0.8rem;color:var(--text-muted)">No priced sales in the last 30 days</p>';
+  const byVolume = cats.slice().sort((a, b) => (b.sales30d || 0) - (a.sales30d || 0));
+  const maxVolume = byVolume[0]?.sales30d || 0;
+  $('mc-volume-bars').innerHTML = byVolume.length
+    ? byVolume.map(c => mcBar(c.label, c.sales30d || 0, maxVolume, Number(c.sales30d || 0).toLocaleString(), 'var(--accent)')).join('')
+    : '<p style="font-size:0.8rem;color:var(--text-muted)">No sales recorded</p>';
+}
+
+async function loadCategoryComparison() {
+  try {
+    const d = await apGet('/api/upland/market/summary');
+    mcState.data = d.categories;
+    mcRender();
+  } catch (err) {
+    $('mc-price-bars').innerHTML = $('mc-volume-bars').innerHTML = `<p style="font-size:0.8rem;color:var(--error)">${escHtml(err.message)}</p>`;
+  }
+}
 
 /* ── Map Assets: Helpers ─────────────────────────────────── */
 function maFmtUpx(n) {
@@ -1251,7 +1380,10 @@ async function loadMaChart() {
 $('ma-period').addEventListener('change', loadMaChart);
 $('ma-interval').addEventListener('change', loadMaChart);
 $('ma-view').addEventListener('change', loadMaChart);
-$('map-assets-refresh').addEventListener('click', () => { if (maState.asset) loadMaChart(); });
+$('map-assets-refresh').addEventListener('click', () => { if (maState.asset) loadMaChart(); loadCategoryComparison(); });
+document.querySelector('.nav-item[data-section="map-assets"]').addEventListener('click', () => {
+  if (!mcState.data) loadCategoryComparison();
+});
 
 /* ── Collection Optimizer ───────────────────────────────── */
 const fmtUpx = n => (n == null ? '—' : `${Math.round(n).toLocaleString()} UPX`);

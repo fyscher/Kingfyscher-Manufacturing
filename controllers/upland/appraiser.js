@@ -5,7 +5,7 @@
 const appraiserRouter = require("express").Router();
 const { indexerDb } = require("../../utils/indexerDb");
 const { userExtractor } = require("../../middleware");
-const { appraiseProperty } = require("../../indexer/appraisal");
+const { appraiseProperty, quantile, BARE_UPX } = require("../../indexer/appraisal");
 
 // Signed-in only: a personal tool, like the map asset pages.
 appraiserRouter.use(userExtractor);
@@ -65,6 +65,70 @@ appraiserRouter.get("/build-rules", (_req, res) => {
     FROM building_values WHERE hours_needed IS NOT NULL AND builds_90d > 0 ORDER BY builds_90d DESC, sales DESC`).all();
   const stats = db.prepare("SELECT value, refreshed_at FROM appraisal_stats WHERE key = 'summary'").get();
   res.json({ types, stats: JSON.parse(stats.value), refreshedAt: stats.refreshed_at });
+});
+
+// A city-month cell needs at least this many bare-land sales before its ratio
+// means anything; thinner cells are left out so the grid doesn't show noise as signal.
+const MIN_CELL_SALES = 3;
+// A city needs this many sales across the whole window to be ranked at all - the
+// same 30-sale bar that first surfaced this pattern (Fyscher, 2026-12-08).
+const MIN_CITY_SALES = 30;
+const DAY = 86_400_000;
+
+// GET /api/upland/appraiser/city-trends?months=12&top=20 -> land price (as a
+// multiple of mint price) by city and month, for the cities with the biggest
+// gap between what land costs there and what it cost to mint. Same bare-land
+// filter as the appraisal itself (BARE_UPX): no building, no NFTs handed over,
+// a real price, not a gift. Sandbox/test cities (e.g. "Test3B") are dropped -
+// they're not real market signal. Ranked by price gap, not sale count, because
+// the two don't track together: Manhattan's 18x gap runs on 700-odd sales a
+// year while Los Angeles does 17,000 at a flat 1.3x (verified 2026-12-08) -
+// sorting by volume would bury the exact pattern this chart exists to show.
+appraiserRouter.get("/city-trends", (req, res) => {
+  const db = appraisalDb();
+  if (!db) return res.status(503).json(NO_DATA);
+  const months = Math.min(Math.max(Number(req.query.months) || 12, 1), 24);
+  const top = Math.min(Math.max(Number(req.query.top) || 20, 1), 40);
+  const since = new Date(Date.now() - months * 30.44 * DAY).toISOString();
+  const rows = db.prepare(
+    `SELECT city_id AS cityId, substr(ts, 1, 7) AS month, price, mint
+     FROM appraisal_sales WHERE ${BARE_UPX} AND ts >= ?`
+  ).all(since);
+
+  const monthKeys = [];
+  for (let i = months - 1; i >= 0; i--) {
+    const d = new Date();
+    d.setUTCMonth(d.getUTCMonth() - i, 1);
+    monthKeys.push(d.toISOString().slice(0, 7));
+  }
+
+  const cityName = db.prepare("SELECT MAX(city_name) AS n FROM properties WHERE city_id = ?");
+  const byCity = new Map();
+  for (const r of rows) {
+    const name = cityName.get(r.cityId)?.n;
+    if (!name || /^test/i.test(name)) continue;
+    if (!byCity.has(r.cityId)) byCity.set(r.cityId, { name, byMonth: new Map(), all: [] });
+    const c = byCity.get(r.cityId);
+    const ratio = r.price / r.mint;
+    c.all.push(ratio);
+    if (!c.byMonth.has(r.month)) c.byMonth.set(r.month, []);
+    c.byMonth.get(r.month).push(ratio);
+  }
+
+  const cities = [...byCity.entries()]
+    .map(([cityId, { name, byMonth, all }]) => {
+      const cells = {};
+      for (const month of monthKeys) {
+        const ratios = (byMonth.get(month) || []).sort((a, b) => a - b);
+        if (ratios.length >= MIN_CELL_SALES) cells[month] = { ratio: quantile(ratios, 0.5), n: ratios.length };
+      }
+      return { cityId, city: name, cells, totalSales: all.length, overallRatio: quantile(all.sort((a, b) => a - b), 0.5) };
+    })
+    .filter(c => c.totalSales >= MIN_CITY_SALES)
+    .sort((a, b) => b.overallRatio - a.overallRatio)
+    .slice(0, top);
+
+  res.json({ months: monthKeys, cities, since });
 });
 
 module.exports = appraiserRouter;
