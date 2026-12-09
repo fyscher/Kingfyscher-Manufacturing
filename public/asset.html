@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/css/main.css">
   <link rel="stylesheet" href="/css/market.css">
   <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js" integrity="sha384-OK7vELvjHdhUFi31JYioPIcRHTROLdcDa6ZsNWgvgLaKj+9JqhU0Ad8g4wz3CXjA" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/xlsx@0.18.5/dist/xlsx.full.min.js" integrity="sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw" crossorigin="anonymous"></script>
 </head>
 <body>
   <main class="market-page">
@@ -70,7 +71,16 @@
           </div>
 
           <div class="card" style="margin-bottom:1.25rem">
-            <div class="card-header"><h3 class="card-title">Recent sales</h3><span class="badge" id="as-sales-count">0</span></div>
+            <div class="card-header">
+              <h3 class="card-title">Recent sales</h3>
+              <div style="display:flex;align-items:center;gap:0.6rem">
+                <span class="badge" id="as-sales-count">0</span>
+                <div style="display:flex;gap:0.35rem">
+                  <button type="button" class="btn btn--ghost btn--sm" data-export="csv" data-table="sales" title="Download this table as a CSV file">CSV</button>
+                  <button type="button" class="btn btn--ghost btn--sm" data-export="xlsx" data-table="sales" title="Download this table as an Excel file">Excel</button>
+                </div>
+              </div>
+            </div>
             <div class="card-body card-body--flush" style="max-height:520px;overflow-y:auto">
               <table class="table market-table">
                 <thead><tr><th>When</th><th class="num">Seller got</th><th class="num">Buyer paid</th><th class="num">Serial</th></tr></thead>
@@ -91,7 +101,16 @@
           </div>
 
           <div class="card" style="margin-bottom:1.25rem">
-            <div class="card-header"><h3 class="card-title">For sale now</h3><span class="badge" id="as-listed-count">0</span></div>
+            <div class="card-header">
+              <h3 class="card-title">For sale now</h3>
+              <div style="display:flex;align-items:center;gap:0.6rem">
+                <span class="badge" id="as-listed-count">0</span>
+                <div style="display:flex;gap:0.35rem">
+                  <button type="button" class="btn btn--ghost btn--sm" data-export="csv" data-table="listed" title="Download this table as a CSV file">CSV</button>
+                  <button type="button" class="btn btn--ghost btn--sm" data-export="xlsx" data-table="listed" title="Download this table as an Excel file">Excel</button>
+                </div>
+              </div>
+            </div>
             <div class="card-body card-body--flush" style="max-height:520px;overflow-y:auto">
               <table class="table market-table">
                 <thead><tr><th class="num">Serial</th><th>Listed</th><th>Seller account</th></tr></thead>
@@ -101,7 +120,16 @@
           </div>
 
           <div class="card" style="margin-bottom:1.25rem">
-            <div class="card-header"><h3 class="card-title">Also held by Upland</h3><span class="badge" id="as-other-count">0</span></div>
+            <div class="card-header">
+              <h3 class="card-title">Also held by Upland</h3>
+              <div style="display:flex;align-items:center;gap:0.6rem">
+                <span class="badge" id="as-other-count">0</span>
+                <div style="display:flex;gap:0.35rem">
+                  <button type="button" class="btn btn--ghost btn--sm" data-export="csv" data-table="other" title="Download this table as a CSV file">CSV</button>
+                  <button type="button" class="btn btn--ghost btn--sm" data-export="xlsx" data-table="other" title="Download this table as an Excel file">Excel</button>
+                </div>
+              </div>
+            </div>
             <div class="card-body card-body--flush" style="max-height:320px;overflow-y:auto">
               <table class="table market-table">
                 <thead><tr><th class="num">Serial</th><th>Why it's there</th></tr></thead>

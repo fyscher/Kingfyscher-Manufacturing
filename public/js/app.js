@@ -1068,7 +1068,7 @@ document.querySelector('.nav-item[data-section="buildcalc"]').addEventListener('
 });
 
 /* ── Map Assets: State ───────────────────────────────────── */
-const maState = { chart: null, asset: null }; // chart: the PriceChart handle
+const maState = { chart: null, asset: null, hidden: new Set() }; // chart: the PriceChart handle; hidden: legend keys turned off
 
 /* ── Map Assets: Helpers ─────────────────────────────────── */
 function maFmtUpx(n) {
@@ -1177,7 +1177,7 @@ function buildMaChart(points, view, interval, listed) {
     return;
   }
   placeholder.style.display = 'none';
-  maState.chart = PriceChart.draw($('ma-chart-container'), points, { view, interval, listed, height: 300, background: '#111120' });
+  maState.chart = PriceChart.draw($('ma-chart-container'), points, { view, interval, listed, height: 300, background: '#111120', hidden: maState.hidden });
 }
 
 function maShowCoverage(afterEl, text) {
