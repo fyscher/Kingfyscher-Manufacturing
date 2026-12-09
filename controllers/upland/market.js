@@ -27,14 +27,20 @@ const CATEGORY_LABELS = {
 // "Price" for filtering and sorting: the cheapest it sold for in 30 days, gifts
 // left out. Designs without a real recent sale sort last and drop out of price filters.
 const PRICE = "floor_30d";
+// A design that has never sold (its card can't show a price at all) sorts after
+// everything that has, whatever else the chosen order would rank it by — a
+// design can't outrank real sales just by being heavily listed or newly minted
+// (Fyscher, 2026-12-08). last_sale_at is already null exactly when last_price
+// is, so "recent" needs no separate clause for it.
+const NEVER_SOLD = "last_price IS NULL";
 const SORTS = {
-  listed: "listed DESC, escrow DESC, sales_30d DESC",
-  cheapest: `${PRICE} IS NULL, ${PRICE} ASC`,
-  priciest: `${PRICE} IS NULL, ${PRICE} DESC`,
-  traded: "sales_30d DESC, sales_7d DESC",
+  listed: `${NEVER_SOLD}, listed DESC, escrow DESC, sales_30d DESC`,
+  cheapest: `${NEVER_SOLD}, ${PRICE} IS NULL, ${PRICE} ASC`,
+  priciest: `${NEVER_SOLD}, ${PRICE} IS NULL, ${PRICE} DESC`,
+  traded: `${NEVER_SOLD}, sales_30d DESC, sales_7d DESC`,
   recent: "last_sale_at IS NULL, last_sale_at DESC",
-  rarest: "issued IS NULL, issued ASC",
-  name: "display_name IS NULL, display_name COLLATE NOCASE ASC",
+  rarest: `${NEVER_SOLD}, issued IS NULL, issued ASC`,
+  name: `${NEVER_SOLD}, display_name IS NULL, display_name COLLATE NOCASE ASC`,
 };
 
 const checkpoint = (db, key) => db.prepare("SELECT done_until FROM sync_state WHERE feed = ?").get(key)?.done_until ?? null;
