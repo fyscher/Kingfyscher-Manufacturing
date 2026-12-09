@@ -4,7 +4,7 @@
 // sale prices: what sellers received (p141 - p142).
 const marketRouter = require("express").Router();
 const { indexerDb } = require("../../utils/indexerDb");
-const { withoutOutliers, priceSeries, listedOverTime } = require("../../utils/priceSeries");
+const { flagOutliers, priceSeries, listedOverTime } = require("../../utils/priceSeries");
 const { userExtractor } = require("../../middleware");
 
 // Signed-in only: the asset page names the chain accounts behind listings, and
@@ -135,14 +135,19 @@ marketRouter.get("/asset/:category/:token", (req, res) => {
     LEFT JOIN properties p ON p.id = ev.property_id
     ORDER BY ev.kind = 'listing' DESC, ev.ts DESC, esc.serial`).all(category, token);
 
-  const sales = db.prepare(`SELECT ts, price, buyer_paid AS buyerPaid, mint AS serial FROM nft_sales
+  const sales = db.prepare(`SELECT global_sequence, ts, price, buyer_paid AS buyerPaid, mint AS serial, buyer, seller FROM nft_sales
     WHERE dg_category = ? AND dg_token = ? AND price IS NOT NULL ORDER BY ts DESC`).all(category, token);
   // 1 UPX is a giveaway price, never a market price (see indexer/nfts.js), and
   // gifts, dumps and one-off trades far off the price around them aren't either
-  // (utils/priceSeries.js): the chart and the stats leave them out; the sales list
-  // still shows every sale.
+  // (utils/priceSeries.js): the chart and the stats leave them out, but the sales
+  // list still shows every sale, each tagged with why (so it's visible whether a
+  // run of outliers traces to a repeat buyer/seller pair or to a real market move;
+  // Fyscher, 2026-12-08).
   const real = sales.filter(s => s.price > 1);
-  const { kept, excluded } = withoutOutliers(real);
+  const flagged = flagOutliers(real);
+  const tags = new Map(flagged.map(s => [s.global_sequence, { outlier: s.outlier, reference: s.reference == null ? null : Math.round(s.reference * 100) / 100 }]));
+  const kept = flagged.filter(s => !s.outlier);
+  const excluded = flagged.length - kept.length;
   // Per chart range in days (0 = all history).
   const stats = Object.fromEntries([7, 30, 90, 182, 365, 0].map(days => {
     const since = days ? new Date(Date.now() - days * 86_400_000).toISOString() : "";
@@ -161,7 +166,10 @@ marketRouter.get("/asset/:category/:token", (req, res) => {
     design: { ...design, categoryLabel: CATEGORY_LABELS[design.category] || design.category },
     listed: inEscrow.filter(i => i.kind === "listing"),
     otherEscrow: inEscrow.filter(i => i.kind !== "listing"),
-    sales: sales.slice(0, 300),
+    sales: sales.slice(0, 300).map(s => ({
+      ts: s.ts, price: s.price, buyerPaid: s.buyerPaid, serial: s.serial, buyer: s.buyer, seller: s.seller,
+      ...(s.price <= 1 ? { outlier: "gift", reference: null } : tags.get(s.global_sequence)),
+    })),
     series: Object.fromEntries(["day", "week", "month"].map(i => [i, priceSeries(kept, i)])),
     listedSeries: Object.fromEntries(["day", "week", "month"].map(i => [i, listedOverTime(moves, i)])),
     listedFrom: db.prepare("SELECT MIN(ts) AS t FROM nft_escrow_events").get().t,

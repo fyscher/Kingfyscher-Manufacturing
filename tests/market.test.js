@@ -69,15 +69,15 @@ before(() => {
     VALUES ('tiny', 'Tiny House', 40, 2000, -500, 6000, 3, 1500000, 50, 72000, 900, 4, 'x'), ('old', 'Old Shed', 2, 900, 800, 1000, 0, NULL, NULL, NULL, 0, 0, 'x')`).run();
   db.prepare("INSERT INTO appraisal_stats (key, value, refreshed_at) VALUES ('summary', ?, 'x')")
     .run(JSON.stringify({ backtest: { days: 30, land: { n: 0 }, withBuilding: { n: 0 } }, decor: {}, usd: { upxPerUsd: 6000 } }));
-  const sale = db.prepare(`INSERT INTO nft_sales (global_sequence, trx_id, ts, block_num, price, buyer_paid, mint, dgood_id, dg_category, dg_token)
-    VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`);
+  const sale = db.prepare(`INSERT INTO nft_sales (global_sequence, trx_id, ts, block_num, price, buyer_paid, mint, dgood_id, dg_category, dg_token, buyer, seller)
+    VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`);
   // Two sales on one UTC day at fixed times (a "now"-relative time flipped their order after 23:00 UTC).
   const day20 = ago(20).slice(0, 10);
-  sale.run("s1", "t1", `${day20}T01:00:00.000Z`, 100, 105, 5, "5", "outdoordecor", "bench");
-  sale.run("s2", "t2", `${day20}T23:00:00.000Z`, 140, 147, 5, "5", "outdoordecor", "bench");
-  sale.run("s3", "t3", ago(3), 120, 126, 5, "5", "outdoordecor", "bench");
-  sale.run("s4", "t4", ago(4), 900, 945, 1, "6", "outdoordecor", "lamp");
-  sale.run("s5", "t5", ago(2), 2, 2.1, 10, "7", "seeds", "rose");
+  sale.run("s1", "t1", `${day20}T01:00:00.000Z`, 100, 105, 5, "5", "outdoordecor", "bench", "buyer1", "carol");
+  sale.run("s2", "t2", `${day20}T23:00:00.000Z`, 140, 147, 5, "5", "outdoordecor", "bench", "buyer2", "alice");
+  sale.run("s3", "t3", ago(3), 120, 126, 5, "5", "outdoordecor", "bench", "buyer3", "bob");
+  sale.run("s4", "t4", ago(4), 900, 945, 1, "6", "outdoordecor", "lamp", "buyer4", "dave");
+  sale.run("s5", "t5", ago(2), 2, 2.1, 10, "7", "seeds", "rose", "buyer5", "erin");
   setCheckpoint(db, "snapshot:nfts", ago(0.5));
   refreshMarket(db);
   db.close();
@@ -153,6 +153,9 @@ describe("GET /api/upland/market", () => {
     assert.deepStrictEqual(r.body.listed.map(i => [i.serial, i.seller]), [[1, "alice"], [2, "bob"]], "newest listing first");
     assert.deepStrictEqual(r.body.otherEscrow.map(i => [i.serial, i.kind, i.address]), [[6, "bundle", "131 FRANKLIN ST"], [3, "other", null], [4, null, null]]);
     assert.deepStrictEqual(r.body.sales.map(s => s.price), [120, 140, 100], "newest first, at the seller's price");
+    assert.deepStrictEqual(r.body.sales.map(s => [s.buyer, s.seller, s.outlier]),
+      [["buyer3", "bob", null], ["buyer2", "alice", null], ["buyer1", "carol", null]],
+      "who traded it, and none flagged as an outlier (all close together)");
     assert.deepStrictEqual(r.body.series.day.map(c => [c.open, c.high, c.low, c.close, c.volume]), [[100, 140, 100, 140, 2], [120, 120, 120, 120, 1]]);
     assert.strictEqual(r.body.design.categoryLabel, "Outdoor Decor");
     assert.deepStrictEqual(r.body.stats[7], { trades: 1, avg: 120, min: 120, max: 120 });

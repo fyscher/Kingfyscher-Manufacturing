@@ -49,6 +49,26 @@ for (const b of document.querySelectorAll('[data-chart]')) {
   });
 }
 
+/* ── Outliers: why a sale isn't a market price (gift, dump, one-off trade) ───
+   Same rule the chart filters by (utils/priceSeries.js); shown per row so a
+   run of them can be checked against who traded it, not just when (Fyscher,
+   2026-12-08: "I can't tell if it's different locations or time"). */
+function outlierDetail(s) {
+  const ref = s.reference != null ? `${Math.round(s.reference).toLocaleString()} UPX` : null;
+  if (s.outlier === 'gift') return 'A gift or giveaway (1 UPX or under), not a market price.';
+  if (s.outlier === 'low') return `Under a quarter of the ~13-week median around it (${ref}): likely a gift or a dump, not a market price.`;
+  if (s.outlier === 'high') return `Over 4x the ~13-week median around it (${ref}): likely a one-off trade moving UPX between accounts, not a market price.`;
+  return '';
+}
+
+function outlierCell(s) {
+  const detail = outlierDetail(s);
+  if (!detail) return '<span class="muted">-</span>';
+  const label = s.outlier === 'gift' ? 'Gift' : s.outlier === 'low' ? 'Low' : 'High';
+  const color = s.outlier === 'gift' ? 'var(--text-muted)' : 'var(--error)';
+  return `<span style="color:${color};font-size:0.78rem;cursor:help" title="${mk.esc(detail)}">${label}</span>`;
+}
+
 /* ── Export: each table as a CSV file or an Excel workbook ───
    Raw values straight from the API response, not the rendered (relative-time,
    escaped) table cells. */
@@ -58,8 +78,8 @@ function exportRows(table) {
   if (table === 'sales') {
     return {
       filename: 'sale-prices', sheet: 'Sale prices',
-      headers: ['When', 'Seller got (UPX)', 'Buyer paid (UPX)', 'Serial'],
-      rows: d.sales.map(s => [s.ts, s.price ?? '', s.buyerPaid ?? '', s.serial ?? '']),
+      headers: ['When', 'Seller got (UPX)', 'Buyer paid (UPX)', 'Serial', 'Buyer account', 'Seller account', 'Outlier', 'Judged against (13-week median, UPX)'],
+      rows: d.sales.map(s => [s.ts, s.price ?? '', s.buyerPaid ?? '', s.serial ?? '', s.buyer ?? '', s.seller ?? '', s.outlier ?? '', s.reference ?? '']),
     };
   }
   if (table === 'listed') {
@@ -159,6 +179,8 @@ function render(d) {
     : '<tr class="table-empty"><td colspan="2">Nothing else in escrow</td></tr>';
 
   mk.$('as-sales-count').textContent = d.sales.length;
+  mk.$('as-sales-note').textContent = 'Buyer and seller accounts, and whether a sale is a gift, a dump or a one-off trade (hover Outlier for why): '
+    + 'repeat accounts point to the same players trading, not a real price move.';
   mk.$('as-sales-body').innerHTML = d.sales.length
     ? d.sales.map(s => `
       <tr>
@@ -166,8 +188,11 @@ function render(d) {
         <td class="num">${mk.price(s.price)}</td>
         <td class="num muted">${mk.price(s.buyerPaid)}</td>
         <td class="num">${s.serial == null ? '<span class="muted">-</span>' : `#${mk.esc(s.serial)}`}</td>
+        <td class="mono" style="font-size:0.78rem">${s.buyer ? mk.esc(s.buyer) : '<span class="muted">-</span>'}</td>
+        <td class="mono" style="font-size:0.78rem">${s.seller ? mk.esc(s.seller) : '<span class="muted">-</span>'}</td>
+        <td>${outlierCell(s)}</td>
       </tr>`).join('')
-    : '<tr class="table-empty"><td colspan="4">No sales in the history we have yet</td></tr>';
+    : '<tr class="table-empty"><td colspan="7">No sales in the history we have yet</td></tr>';
 
   mk.$('as-content').classList.remove('hidden');
   chartView.data = d;

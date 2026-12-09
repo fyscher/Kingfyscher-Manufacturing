@@ -36,13 +36,14 @@ function quantile(sorted, q) {
 }
 
 /**
- * Leave out sales under a quarter or over 4x of the median of the ~13 weeks
- * around them: gifts and dumps at a fraction of the price, and one-off trades
- * that move UPX between players. Judged against the weeks around each sale, not
- * one median for all history, so a design whose price really moved 4x over a
- * year keeps its old sales. Fewer than 3 sales to judge by: kept.
+ * Tag each sale with the median of the ~13 weeks around it (null when fewer
+ * than 3 sales to judge by) and, if it's an outlier by that yardstick, which
+ * way: 'low' (under a quarter of it, a gift or dump) or 'high' (over 4x, a
+ * one-off trade that moves UPX between players). Judged against the weeks
+ * around each sale, not one median for all history, so a design whose price
+ * really moved 4x over a year keeps its old sales flagged as none.
  */
-function withoutOutliers(sales) {
+function flagOutliers(sales) {
   const byWeek = new Map();
   for (const s of sales) {
     const w = weekStart(s.ts.slice(0, 10));
@@ -60,17 +61,26 @@ function withoutOutliers(sales) {
     const prices = weeks.slice(lo, hi).flatMap(x => byWeek.get(x)).sort((a, b) => a - b);
     reference.set(w, prices.length >= 3 ? quantile(prices, 0.5) : null);
   }
-  const kept = sales.filter(s => {
+  return sales.map(s => {
     const ref = reference.get(weekStart(s.ts.slice(0, 10)));
-    return ref == null || (s.price >= ref * GIFT_SHARE && s.price <= ref * OVERPAY_MULTIPLE);
+    const outlier = ref == null ? null : s.price < ref * GIFT_SHARE ? "low" : s.price > ref * OVERPAY_MULTIPLE ? "high" : null;
+    return { ...s, reference: ref, outlier };
   });
+}
+
+/** Same filtering as flagOutliers, without the per-sale detail. */
+function withoutOutliers(sales) {
+  const kept = flagOutliers(sales).filter(s => !s.outlier).map(({ reference, outlier, ...s }) => s);
   return { kept, excluded: sales.length - kept.length };
 }
 
-// The moving average over the median covers about a month of trend whatever the
-// period: 7 days, 4 weeks or 3 months (a 3-day average on daily points only
-// traces the noise; Fyscher asked for one, 2026-11-24).
-const AVERAGE_PERIODS = { day: 7, week: 4, month: 3 };
+// The moving average over the median: 7 days, 6 weeks or 3 months (a 3-day
+// average on daily points only traces the noise; Fyscher asked for one,
+// 2026-11-24). Weekly widened from 4 to 6 weeks (Fyscher, 2026-12-09): 4 was
+// too twitchy on the chart's default view to read the underlying price
+// against the noise; 6 sits comfortably in a normal viewing window without
+// flattening out real moves.
+const AVERAGE_PERIODS = { day: 7, week: 6, month: 3 };
 
 const round2 = n => Math.round(n * 100) / 100;
 
@@ -84,7 +94,7 @@ function periodsAfter(time, interval, n) {
 
 /**
  * One point per day, week or month that had sales. `avg` is the mean of the
- * medians over the last 7 days / 4 weeks / 3 months, once there's that much history.
+ * medians over the last 7 days / 6 weeks / 3 months, once there's that much history.
  */
 function priceSeries(sales, interval) {
   const buckets = new Map();
@@ -134,4 +144,4 @@ function listedOverTime(events, interval, nowMs = Date.now()) {
   return points;
 }
 
-module.exports = { weekStart, bucketOf, quantile, withoutOutliers, priceSeries, listedOverTime, AVERAGE_PERIODS };
+module.exports = { weekStart, bucketOf, quantile, flagOutliers, withoutOutliers, priceSeries, listedOverTime, AVERAGE_PERIODS };
