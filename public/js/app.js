@@ -1037,9 +1037,9 @@ function chRender() {
       <span>${escHtml(c.city)}</span><span style="color:var(--text);font-weight:600;font-variant-numeric:tabular-nums">${headline}</span></div>`;
     const cells = d.months.map(m => {
       const cell = c.cells[m];
-      if (!cell) return `<div style="background:var(--bg-elevated);opacity:0.35;border-radius:2px" title="${escHtml(c.city)}, ${chMonthLabel(m)}: too few sales to show"></div>`;
+      if (!cell) return `<div style="height:20px;background:var(--bg-elevated);opacity:0.35;border-radius:2px" title="${escHtml(c.city)}, ${chMonthLabel(m)}: too few sales to show"></div>`;
       const bg = CH_RAMP[chBucket(cell[key], allValues)];
-      return `<div style="background:${bg};border-radius:2px" title="${escHtml(c.city)}, ${chMonthLabel(m)}: price x${cell.ratio.toFixed(2)} of mint, ${cell.n} sale${cell.n === 1 ? '' : 's'}"></div>`;
+      return `<div style="height:20px;background:${bg};border-radius:2px" title="${escHtml(c.city)}, ${chMonthLabel(m)}: price x${cell.ratio.toFixed(2)} of mint, ${cell.n} sale${cell.n === 1 ? '' : 's'}"></div>`;
     }).join('');
     return `<div style="display:grid;grid-template-columns:${cols};gap:2px;margin-bottom:2px;align-items:center">${label}${cells}</div>`;
   }).join('');
