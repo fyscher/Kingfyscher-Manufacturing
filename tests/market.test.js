@@ -26,7 +26,10 @@ before(() => {
     VALUES (?, ?, ?, ?, ?, ?, 'x')`);
   const name = db.prepare("INSERT INTO design_names (category_name_id, display_name, updated_at) VALUES (?, ?, 'x')");
   [["outdoordecor", "bench", "1", "Park Bench", 100, 50], ["outdoordecor", "lamp", "2", "Street Lamp 100%", 20, 20],
-   ["seeds", "rose", "3", "Red Rose", 9000, 8000]].forEach(([c, t, id, n, max, issued]) => {
+   ["seeds", "rose", "3", "Red Rose", 9000, 8000],
+   // Never sold, but more listed than anything else: proves the sort-last rule
+   // isn't just "happens to also be unpopular" (Fyscher, 2026-12-08).
+   ["outdoordecor", "stool", "4", "Wood Stool", 50, 10]].forEach(([c, t, id, n, max, issued]) => {
     design.run(c, t, id, max, issued, issued);
     name.run(id, n);
   });
@@ -46,6 +49,12 @@ before(() => {
   ev.run("e4", "104", ago(8), 20, 3, "out", "carol", "delist");
   ev.run("e5", "105", ago(7), 30, 3, "in", "carol", "other");
   ev.run("e6", "106", ago(1), 120, 7, "in", "dave", "listing");
+  item.run(9, "outdoordecor", "stool", 1, 1);
+  item.run(10, "outdoordecor", "stool", 2, 1);
+  item.run(11, "outdoordecor", "stool", 3, 1);
+  ev.run("e8", "108", ago(1), 140, 9, "in", "frank", "listing");
+  ev.run("e9", "109", ago(1), 141, 10, "in", "frank", "listing");
+  ev.run("e10", "110", ago(1), 142, 11, "in", "frank", "listing");
   // Placed on a property its owner listed in the same block: comes with the property, not for sale alone.
   item.run(8, "outdoordecor", "bench", 6, 1);
   db.prepare(`INSERT INTO nft_escrow_events (id, global_sequence, ts, block_num, dgood_id, direction, account, kind, property_id)
@@ -93,31 +102,58 @@ describe("GET /api/upland/market", () => {
   test("summary: categories with their labels and counts", async () => {
     const r = await get("/api/upland/market/summary").expect(200);
     assert.deepStrictEqual(r.body.categories.map(c => [c.label, c.designs, c.listed, c.escrow]),
-      [["Outdoor Decor", 2, 2, 5], ["Seeds", 1, 1, 1]], "a property bundle is in escrow but not listed");
+      [["Outdoor Decor", 3, 5, 8], ["Seeds", 1, 1, 1]], "a property bundle is in escrow but not listed");
     assert.strictEqual(r.body.salesCount, 5);
   });
 
   test("browse: sort, search, filters and paging", async () => {
     const names = async qs => (await get(`/api/upland/market/assets?${qs}`).expect(200)).body.assets.map(a => a.display_name);
-    assert.deepStrictEqual(await names(""), ["Park Bench", "Red Rose", "Street Lamp 100%"], "most listed first");
-    assert.deepStrictEqual(await names("sort=cheapest"), ["Red Rose", "Park Bench", "Street Lamp 100%"]);
+    assert.deepStrictEqual(await names(""), ["Park Bench", "Red Rose", "Street Lamp 100%", "Wood Stool"],
+      "most listed first, but never-sold Wood Stool (listed 3, more than any of them) still sorts last");
+    assert.deepStrictEqual(await names("sort=cheapest"), ["Red Rose", "Park Bench", "Street Lamp 100%", "Wood Stool"]);
     assert.deepStrictEqual(await names("category=seeds"), ["Red Rose"]);
     assert.deepStrictEqual(await names("q=street"), ["Street Lamp 100%"], "case-insensitive name search");
     assert.deepStrictEqual(await names("q=%25"), ["Street Lamp 100%"], "a % in the search is literal, not a wildcard");
-    assert.deepStrictEqual(await names("listed=1&sort=name"), ["Park Bench", "Red Rose"]);
+    assert.deepStrictEqual(await names("listed=1&sort=name"), ["Park Bench", "Red Rose", "Wood Stool"],
+      "alphabetical among what's sold, then the never-sold Wood Stool (also listed) last");
     assert.deepStrictEqual(await names("minPrice=50&maxPrice=500"), ["Park Bench"], "price = cheapest real 30-day sale");
     const paged = await get("/api/upland/market/assets?pageSize=1&page=2").expect(200);
-    assert.deepStrictEqual([paged.body.pageSize, paged.body.total, paged.body.assets.length], [10, 3, 0], "page size is at least 10");
+    assert.deepStrictEqual([paged.body.pageSize, paged.body.total, paged.body.assets.length], [10, 4, 0], "page size is at least 10");
     const bench = (await get("/api/upland/market/assets?q=bench").expect(200)).body.assets[0];
     assert.deepStrictEqual([bench.listed, bench.escrow, bench.sales_30d, bench.median_30d, bench.floor_30d, bench.last_price], [2, 5, 3, 120, 100, 120]);
   });
 
-  test("one design: listings with seller and time, other escrow, sales and daily candles", async () => {
+  test("a design that's never sold sorts last under every ordering, whatever else would rank it first", async () => {
+    for (const sort of ["listed", "cheapest", "priciest", "traded", "recent", "rarest", "name"]) {
+      const list = (await get(`/api/upland/market/assets?sort=${sort}`).expect(200)).body.assets;
+      assert.strictEqual(list[list.length - 1].display_name, "Wood Stool", `sort=${sort}`);
+    }
+  });
+
+  test("one design: chart series per day, week (from Mondays) and month (from the 1st), with stats per period", async () => {
+    const r = await get("/api/upland/market/asset/outdoordecor/bench").expect(200);
+    // The two sales 20 days ago and the one 3 days ago always fall in different weeks.
+    assert.deepStrictEqual(r.body.series.week.map(p => [p.open, p.high, p.low, p.close, p.median, p.volume]), [[100, 140, 100, 140, 120, 2], [120, 120, 120, 120, 120, 1]]);
+    for (const p of r.body.series.week) assert.strictEqual(new Date(`${p.time}T00:00:00Z`).getUTCDay(), 1, `${p.time} is a Monday`);
+    for (const p of r.body.series.month) assert.ok(p.time.endsWith("-01"), `${p.time} is the 1st`);
+    assert.strictEqual(r.body.series.month.reduce((n, p) => n + p.volume, 0), 3);
+    assert.strictEqual(r.body.outliers, 0, "three sales in a tight range: nothing to leave out");
+    assert.deepStrictEqual([r.body.stats[0], r.body.stats[365]], [{ trades: 3, avg: 120, min: 100, max: 140 }, { trades: 3, avg: 120, min: 100, max: 140 }]);
+    // Escrow moves: serial 3 listed 9 days ago and delisted a day later, then 2 (5 days ago) and 1 (2 days ago)
+    // listed; serial 6 went in with a property listing (not for sale on its own). Listed now: 2.
+    const daily = r.body.listedSeries.day;
+    assert.deepStrictEqual([daily[0].listed, daily[1].listed, daily[daily.length - 1].listed], [1, 0, 2]);
+    assert.strictEqual(r.body.listedSeries.week[r.body.listedSeries.week.length - 1].listed, 2);
+    assert.strictEqual(r.body.listed.length, 2, "the serials for sale now are still there");
+    assert.ok(r.body.listedFrom, "when the escrow history starts");
+  });
+
+  test("one design: listings with seller and time, other escrow, sales and daily points", async () => {
     const r = await get("/api/upland/market/asset/outdoordecor/bench").expect(200);
     assert.deepStrictEqual(r.body.listed.map(i => [i.serial, i.seller]), [[1, "alice"], [2, "bob"]], "newest listing first");
     assert.deepStrictEqual(r.body.otherEscrow.map(i => [i.serial, i.kind, i.address]), [[6, "bundle", "131 FRANKLIN ST"], [3, "other", null], [4, null, null]]);
     assert.deepStrictEqual(r.body.sales.map(s => s.price), [120, 140, 100], "newest first, at the seller's price");
-    assert.deepStrictEqual(r.body.candles.map(c => [c.open, c.high, c.low, c.close, c.volume]), [[100, 140, 100, 140, 2], [120, 120, 120, 120, 1]]);
+    assert.deepStrictEqual(r.body.series.day.map(c => [c.open, c.high, c.low, c.close, c.volume]), [[100, 140, 100, 140, 2], [120, 120, 120, 120, 1]]);
     assert.strictEqual(r.body.design.categoryLabel, "Outdoor Decor");
     assert.deepStrictEqual(r.body.stats[7], { trades: 1, avg: 120, min: 120, max: 120 });
     assert.deepStrictEqual(r.body.stats[30], { trades: 3, avg: 120, min: 100, max: 140 });
