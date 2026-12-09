@@ -1,7 +1,7 @@
 const { test, describe } = require("node:test");
 const assert = require("node:assert");
 
-const { weekStart, bucketOf, withoutOutliers, priceSeries, listedOverTime } = require("../utils/priceSeries");
+const { weekStart, bucketOf, flagOutliers, withoutOutliers, priceSeries, listedOverTime } = require("../utils/priceSeries");
 
 const DAY_MS = 86_400_000;
 const at = (day, hour = 12) => `${day}T${String(hour).padStart(2, "0")}:00:00.000Z`;
@@ -55,13 +55,30 @@ describe("price chart series", () => {
     assert.strictEqual(withoutOutliers(sales).excluded, 0);
   });
 
-  test("the moving average: mean of the medians over the last 4 weeks, once there are 4 weeks of history", () => {
-    const sales = [100, 200, 300, 400, 500].map((price, i) => ({ ts: at(plus("2026-10-05", 7 * i)), price }));
-    assert.deepStrictEqual(priceSeries(sales, "week").map(p => p.avg), [null, null, null, 250, 350]);
-    // A week with no sales leaves the window shorter, not the average shifted: weeks 1, 3 and 4 only.
-    const gappy = [100, 300, 400].map((price, i) => ({ ts: at(plus("2026-10-05", 7 * [0, 2, 3][i])), price }));
-    assert.deepStrictEqual(priceSeries(gappy, "week").map(p => p.avg), [null, null, 266.67]);
-    assert.deepStrictEqual(priceSeries(sales, "day").map(p => p.avg), [null, 200, 300, 400, 500], "daily: a 7-day window, and these sales are a week apart, so each holds one");
+  test("flagOutliers: each sale tagged 'low', 'high' or kept, with what it was judged against (Fyscher, 2026-12-08: so a row's spot in the sales list shows why)", () => {
+    const sales = [];
+    for (let d = 0; d < 56; d++) sales.push({ ts: at(plus("2026-09-07", d)), price: 350 + (d % 5) * 10 });
+    for (let i = 0; i < 40; i++) sales.push({ ts: at("2026-09-23", i % 24), price: 31 }); // a bulk dump
+    sales.push({ ts: at("2026-10-19"), price: 4500 }); // a one-off spike
+    const tagged = flagOutliers(sales);
+    assert.deepStrictEqual([tagged.find(s => s.price === 31).outlier, tagged.find(s => s.price === 31).reference], ["low", 350]);
+    assert.deepStrictEqual([tagged.find(s => s.price === 4500).outlier, tagged.find(s => s.price === 4500).reference], ["high", 350]);
+    assert.deepStrictEqual([tagged.find(s => s.price === 360).outlier, tagged.find(s => s.price === 360).reference], [null, 350]);
+    // Fewer than 3 sales to judge by: no reference, so never flagged either.
+    const thin = [{ ts: at("2026-01-05"), price: 10 }, { ts: at("2026-01-06"), price: 5000 }];
+    assert.deepStrictEqual(flagOutliers(thin).map(s => [s.outlier, s.reference]), [[null, null], [null, null]]);
+  });
+
+  test("the moving average: mean of the medians over the last 6 weeks (weekly) or 7 days (daily), once there's that much history", () => {
+    // Widened from 4 to 6 weeks (Fyscher, 2026-12-09): 4 was too twitchy on the
+    // chart's default view to read the price against the noise.
+    const weekly = [100, 200, 300, 400, 500, 600, 700, 800].map((price, i) => ({ ts: at(plus("2026-10-05", 7 * i)), price }));
+    assert.deepStrictEqual(priceSeries(weekly, "week").map(p => p.avg), [null, null, null, null, null, 350, 450, 550]);
+    // A week with no sales leaves the window shorter, not the average shifted: weeks 0, 2 and 5 only.
+    const gappy = [100, 300, 700].map((price, i) => ({ ts: at(plus("2026-10-05", 7 * [0, 2, 5][i])), price }));
+    assert.deepStrictEqual(priceSeries(gappy, "week").map(p => p.avg), [null, null, 366.67]);
+    const daily = [100, 200, 300, 400, 500].map((price, i) => ({ ts: at(plus("2026-10-05", 7 * i)), price }));
+    assert.deepStrictEqual(priceSeries(daily, "day").map(p => p.avg), [null, 200, 300, 400, 500], "daily: a 7-day window, and these sales are a week apart, so each holds one");
   });
 
   test("listed for sale over time: a listing counts until it's delisted, sold or escrowed with a property", () => {
