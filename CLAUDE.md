@@ -1,58 +1,47 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Guidance for Claude Code (and anyone else) working in this repo.
 
 ## Commands
 
 ```bash
-npm start        # Start server with nodemon (auto-restart on changes)
-npm test         # Run all tests with Node's built-in test runner
+npm start                          # the app, with nodemon; loads .env
+npm test                           # every test on Node's built-in runner (NODE_ENV=test)
+node --test tests/floors.test.js   # one file
+npm run indexer -- <command>       # the indexer CLI; indexer/README.md lists every command
 ```
 
-To run a single test file:
-```bash
-node --test tests/users_api.test.js
-```
+## Environment
 
-## Environment Variables
-
-The app reads from environment variables (no `.env` file committed). Required vars:
+Set in a gitignored `.env`. Most are read through `utils/config.js`.
 
 | Variable | Purpose |
 |---|---|
-| `PORT` | HTTP server port |
+| `PORT` | HTTP port |
 | `SECRET` | JWT signing secret |
-| `DEVSHOPID` | Upland API shop ID |
-| `KFM_PASSWORD` | Upland API password |
-| `UPLAND_URI` | Upland API base URL |
-
-`utils/config.js` centralises all env var reads. A `.env` file (gitignored) is loaded via `--env-file` in the start script.
+| `DEVSHOPID`, `KFM_PASSWORD`, `UPLAND_URI` | Upland Developers API credentials and base URL |
+| `DB_PATH` | the users database (SQLite, defaults to `dev.db`) |
+| `INDEXER_DB_PATH` | the indexer's database (defaults to `data/indexer.db`) |
+| `RESEND_API_KEY`, `FROM_EMAIL` | password-reset email |
 
 ## Architecture
 
-**Entry point split**: `index.js` only binds the port; `app.js` wires up Express and all middleware. Tests import `app.js` directly via supertest, so the server never binds a port during test runs.
+- **Two processes, two databases.** The indexer (`indexer/`) is the only writer to the chain database: raw rows first, decoded tables second, summaries last. The app opens that database read-only (`utils/indexerDb.js`), and indexer-backed routes return 503 on a server without one (the Fly deployment).
+- **Users** live in their own SQLite database through better-sqlite3 (`models/user.js`). Passwords are bcrypt hashes; `POST /api/login` returns a JWT that expires in an hour. Login and password reset are rate-limited (`middleware.js`).
+- **Entry split:** `index.js` binds the port and `app.js` wires Express (helmet with a strict Content Security Policy, static files from `public/`). Tests import `app.js` through supertest, so nothing binds a port.
+- **Routes:** `/api/users`, `/api/login`, and `/api/upland/*`, where `controllers/upland_api.js` mounts auth, structures, generic, user, containers, tournaments, optimizer, floors, market and appraiser.
+- **Upland API:** `utils/uplandClient.js` signs app calls with Basic auth and per-user calls with the player's linked access token. Account linking is a one-time code, then Upland's webhook delivers the token, with its fields nested under `data`.
+- **Front end:** vanilla JS pages in `public/`. CDN scripts are pinned with subresource integrity.
+- **Pure logic stays free of I/O** (`indexer/decode.js`, `utils/priceSeries.js`, `utils/collectionOptimizer.js`), so tests feed it recorded payloads.
 
-**Database**: No persistent database is currently wired up. `models/user.js` uses an in-memory store. The module exports query helpers (`findById`, `findOne`, `find`, `create`, `update`, `findByIdAndDelete`, `deleteMany`) with the same interface so a real DB can be dropped in later.
+## Tests
 
-**Request flow**: `tokenExtractor` middleware (in `middleware.js` at project root) runs on every request and attaches `req.token` from the `Authorization: Bearer <token>` header. The `userExtractor` middleware is applied per-route to endpoints requiring auth (GET and DELETE on `/api/users`). `errorHandler` at the tail of `app.js` normalises PostgreSQL constraint violations, JWT, and other errors into JSON responses.
+Node's built-in runner with supertest. Indexer tests use in-memory SQLite; API tests point `DB_PATH` and `INDEXER_DB_PATH` at temp files. GitHub Actions runs `npm test` on every push and pull request to master.
 
-**Auth**: Login (`POST /api/login`) returns a JWT signed with `config.SECRET` (centralised in `utils/config.js`), expiring in 1 hour. Passwords are hashed with bcrypt (10 salt rounds).
+## Working rules
 
-**Controllers**:
-- `controllers/users.js` — user CRUD (`POST /api/users` open for registration, `GET /api/users` and `DELETE /api/users/:id` require auth via `userExtractor`)
-- `controllers/login.js` — issues JWTs (`POST /api/login`)
-- `controllers/upland_api.js` — main Upland API router, mounts sub-routers from `controllers/upland/`
-  - `upland/auth.js` — `POST /api/upland/auth/init` (generate OTP code) + `POST /api/upland/auth/webhooks` (receive Upland callbacks)
-  - `upland/generic.js` — proxy to Upland read endpoints (cities, properties, tracks, collections, neighborhoods, treasures-history, buildings)
-  - `upland/user.js` — per-user endpoints (profile, NFTs, balances, properties) requiring connected Upland account
-  - `upland/escrow.js` — escrow container lifecycle (create, get, refresh, lock, resolve, refund, delete transaction)
-  - `upland/tournaments.js` — tournament lifecycle (settings, create, join, close registration, start, scores, resolve, cancel)
-
-**Upland API Integration**: Uses `utils/uplandClient.js` which provides `uplandFetch` (Basic Auth with `DEVSHOPID`/`KFM_PASSWORD`) and `uplandUserFetch` (Bearer token for per-user calls). User auth flow: app generates OTP code via `/auth/otp/init`, user enters code in Upland, webhook delivers JWT access token which is stored on the User model.
-
-**Frontend**: `public/` contains a vanilla JS SPA (login, dashboard, user management). Served via `express.static` in `app.js`.
-
-**Testing**: Uses Node's built-in `node:test` + `node:assert` with supertest. Tests hit a real MongoDB (via `TEST_MONGODB_URI`), not mocks. `tests/test_helper.js` holds seed fixtures and a `usersInDb()` helper reused across test files.
-
-**HTTP request samples** are in `Requests/` (`.http` files usable with REST Client extensions).
-
+- Be a good guest on Upland's API: one request per second through the shared queue, back off on 429 and 5xx, and stop for 15 minutes when blocked outright. Read `indexer/README.md` before adding anything that calls the API.
+- The indexer never logs into the game, never uses game session tokens and never sends a transaction.
+- Usernames in transaction memos are redacted before storage. Keep player names out of commits, tests and docs.
+- Every change goes through a pull request with passing CI.
+- A number isn't right until it has been checked against live data or the chain's own counts.
