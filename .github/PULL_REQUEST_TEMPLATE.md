@@ -9,5 +9,5 @@
 ## Testing
 
 - [ ] Tests pass locally (`npm test`)
-- [ ] Tested manually against local MongoDB
+- [ ] Checked by hand in the running app
 - [ ] No secrets or `.env` values committed

@@ -2,7 +2,7 @@
 // rules, choose which collections to complete and which properties to put in
 // each so the extra monthly yield is as large as possible.
 //
-// Model (sources in the vault's "Upland Third-Party Tools" note):
+// Model:
 // - Base yield is mint price x yieldRate per year (4.9% unless the player's
 //   season rate differs); a collection multiplies its members' yield by its
 //   yieldBoost.

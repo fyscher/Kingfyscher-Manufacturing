@@ -1,8 +1,7 @@
 const { uplandUserFetch } = require("./uplandClient");
 
 // Kingfyscher Gong: Fyscher's Map Asset Factory design, approved 2026-09-05.
-// category=outdoordecor, planned production run of 100. See vault:
-// Upland UGC Research.md
+// category=outdoordecor, planned production run of 100.
 //
 // Upland's /user/assets/nfts returns the internal dGood token_name in its
 // `name` field, NOT the human display name ("Kingfyscher Gong" only shows

@@ -1,6 +1,5 @@
 // Pure decoders: raw Upland chain rows in, market rows out. No I/O here, so
-// tests feed them recorded payloads directly. What each action means is
-// documented in the vault's "Upland Appchain Reference" (verified 2026-10-15).
+// tests feed them recorded payloads directly.
 
 /** "630.00 UPX" -> { amount: 630, symbol: "UPX" }; null when unparseable. */
 function parseAsset(value) {
