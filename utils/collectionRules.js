@@ -30,7 +30,9 @@ const BARE_STREET_WORDS = new Set(["SOKAK", "SOKAGI", "SK", "CADDE", "CADDESI", 
 
 function streetOf(address) {
   const isNumberish = t => /^\d+[A-Z]?$|^\d+-\d+[A-Z]?$|^\d+\/\d+[A-Z]?$/.test(t);
-  const segments = norm(address.replace(/,/g, " , ")).split(" , ").map(s => s.trim());
+  // Split before norm(): norm() drops commas, so "CALLE MAYOR, 4A, CENTRO" would
+  // otherwise come out as "CALLE MAYOR CENTRO", with the district glued on.
+  const segments = (address || "").split(",").map(norm).filter(Boolean);
   for (const seg of segments) {
     const tokens = seg.split(" ").filter(Boolean);
     const words = tokens.filter(t => !isNumberish(t));
@@ -46,8 +48,69 @@ function streetOf(address) {
 
 const CITY_ALIASES = { SF: "SAN FRANCISCO", NYC: "MANHATTAN", LA: "LOS ANGELES", KC: "KANSAS CITY", "WASHINGTON DC": "WASHINGTON" };
 
-/** Neighborhood comparison ignores spaces and hyphens: "Haight-Ashbury" = "HAIGHT ASHBURY", "Sea Cliff" = "SEACLIFF". */
-const placeKey = s => norm(s).replace(/[-\s]/g, "");
+/**
+ * Neighborhood comparison ignores spaces and hyphens ("Haight-Ashbury" =
+ * "HAIGHT ASHBURY", "Sea Cliff" = "SEACLIFF") and reads San/Santa/Santo/Sant
+ * as "S.", the way the catalog abbreviates them ("San Frediano" = "S. FREDIANO",
+ * "Sant'Elena" = "SANT ELENA").
+ */
+const placeKey = s => norm((s || "").replace(/['’]/g, " ")).replace(/\b(SAN|SANTA|SANTO|SANT)\b/g, "S").replace(/[-\s]/g, "");
+
+// How Upland matches a street collection, read off the chain (n21: properties
+// it accepted into each collection, Jul to Dec 2026):
+// - a direction prefix the rule doesn't name still counts ("Broad St." took
+//   S BROAD ST and N BROAD ST), but one the rule names is required ("West 13th
+//   Avenue" only ever took W 13TH AV);
+// - a trailing direction or unit still counts (PARK AVE S and PARK AVENUE SOUTH
+//   for Park Ave, QUEENS RD CENTRAL, BROADWAY STE, VAN NESS AVE APT);
+// - AV, AVE and AVENIDA are the same word, and so are a mid-name SAN and S
+//   (BORGO S FREDIANO for Borgo San Frediano);
+// - an address that leaves off the street type still counts (W GRAND RIVER for
+//   Grand River Ave., GRATIOT for Gratiot Ave. in Detroit), unless the bare name
+//   could be another of the city's collection streets: none of the 287 bare
+//   GRAND, W GRAND and E GRAND addresses ever went into Detroit's Grand Blvd.,
+//   which shares GRAND with Grand River Ave. (see parseCollections).
+const DIRECTIONS = new Set(["N", "S", "E", "W", "NE", "NW", "SE", "SW"]);
+const STREET_TAIL = new Set([...DIRECTIONS, "CENTRAL", "APT", "UNIT", "STE", "SUITE", "#", "EXT", "REAR", "FL", "BLDG", "LOT", "SPC", "RM"]);
+const STREET_TYPES = new Set(["ST", "AVE", "BLVD", "DR", "RD", "PL", "LN", "CT", "TER", "PKWY", "HWY", "EXPY", "SQ", "CIR", "TRL", "CRES", "ALY", "PLZ", "WAY"]);
+// Only past a street's first word: a leading S is a direction ("S BROAD ST").
+const canonStreet = tokens => tokens
+  .map((t, i) => (t === "AV" || t === "AVENIDA" ? "AVE" : i > 0 && /^(SAN|SANTA|SANTO|SANT)$/.test(t) ? "S" : t));
+
+/** Does a property's street (from streetOf) count toward a collection's street (from the rule)? */
+function streetMatches(ruleStreet, propStreet, allowBare = true) {
+  if (!ruleStreet || !propStreet) return false;
+  const wantRaw = ruleStreet.split(" ").filter(Boolean);
+  const haveRaw = propStreet.split(" ").filter(Boolean);
+  const skip = !DIRECTIONS.has(wantRaw[0]) && DIRECTIONS.has(haveRaw[0]) && haveRaw.length > wantRaw.length - 1 ? 1 : 0;
+  const want = canonStreet(wantRaw);
+  const body = canonStreet(haveRaw.slice(skip));
+  if (body.length === want.length - 1 && STREET_TYPES.has(want[want.length - 1])) {
+    return allowBare && body.length > 0 && body.every((t, j) => t === want[j]); // street type left off the address
+  }
+  for (let j = 0; j < want.length; j++) if (body[j] !== want[j]) return false;
+  const rest = body.slice(want.length);
+  return rest.length === 0 || STREET_TAIL.has(rest[0]) || rest[0].length === 1;
+}
+
+// Everyday names a collection uses for a street the catalog spells out in full.
+const STREET_ALIASES = { "EL CAMINO": "EL CAMINO REAL" }; // Santa Clara
+
+/**
+ * The street(s) a street rule names. "X, Y or Z", "either X or Y" and
+ * "X (address must be either N X or S X)" list several. Part of a street
+ * ("47th St. between 5th and 6th Ave", "the crooked part of Lombard St.") or a
+ * street limited to an area ("Rodeo Dr. in Beverly Hills") can't be read from
+ * an address, so those return null.
+ */
+function streetsOf(raw) {
+  const listed = /\(([^)]*\bor\b[^)]*)\)\s*$/i.exec(raw);
+  let body = listed ? listed[1].replace(/^\s*address must be\s*/i, "") : raw;
+  body = body.replace(/^\s*either\s+/i, "");
+  const parts = (/\sor\s/i.test(body) ? body.split(/,\s*|\s+or\s+/i) : [body])
+    .map(normStreet).filter(Boolean).map(p => STREET_ALIASES[p] || p);
+  return parts.length && !parts.some(p => /\b(BETWEEN|PART OF|IN)\b/.test(p)) ? parts : null;
+}
 
 // "in the Wisconsin Ave NW" / "in the Rue de la Republique" name a street, not an area.
 const STREET_HINT = /(^| )(AVE|ST|BLVD|DR|RD|PL|LN|CT|WAY|PKWY|HWY|RUE|AV|AVENIDA|RUA)( |$)/;
@@ -110,26 +173,67 @@ function parseCollection(col, ctx) {
     return parts.length > 1 && cityNames.has(norm(parts[parts.length - 1])) ? parts.slice(0, -1).join(" in ") : s;
   };
 
+  const streetRule = (raw, extra = {}) => {
+    const streets = streetsOf(raw);
+    if (!streets) return unsupported("only part of a street, or a street limited to an area");
+    // A one-street rule's wording can drift from the street's real name ("Own 3
+    // Properties on Channel Dr." for the collection "Beach Channel Dr.", which
+    // Upland fills with BEACH CHANNEL DR), so a street-like name counts too.
+    const named = normStreet(col.name || "");
+    const also = streets.length === 1 && STREET_HINT.test(named) && !streets.includes(named) ? [named] : [];
+    return { ...base, type: "street", street: streets.join(" / "), streets: [...streets, ...also], ...extra };
+  };
+
   if ((m = new RegExp(`^own ${COUNT} ${PROPS} on (?:the )?(.+)$`, "i").exec(text))) {
-    return { ...base, type: "street", street: normStreet(stripCity(m[2])) };
+    return streetRule(stripCity(m[2]));
   }
   if ((m = new RegExp(`^own ${COUNT} ${PROPS} in (?:the )?(.+)$`, "i").exec(text))) {
-    let place = stripCity(m[2]).replace(/ neighborhood$/i, "");
+    const place = stripCity(m[2]).replace(/ neighborhood$/i, "");
     if (cityNames.has(norm(place))) return { ...base, type: "city" };
-    // "Downtown Bakersfield" in Bakersfield is the Downtown neighborhood.
+    // "Downtown Bakersfield" in Bakersfield is usually the Downtown neighborhood,
+    // but some catalogs keep the city word ("DOWNTOWN OMAHA", "SOUTH TRENTON"),
+    // so the full name is tried first.
     const cityWord = norm(city.name);
-    if (norm(place).endsWith(` ${cityWord}`)) place = place.slice(0, place.length - city.name.length).trim();
+    const places = [place];
+    if (norm(place).endsWith(` ${cityWord}`)) places.push(place.slice(0, place.length - city.name.length).trim());
     const hoods = ctx.neighborhoodsByCity.get(col.cityId) || [];
-    const want = placeKey(place);
-    const trimmed = want.replace(/(DISTRICT|AREA)$/, "");
-    const hood = hoods.find(h => placeKey(h.name) === want) ||
-      hoods.find(h => placeKey(h.name) === trimmed) ||
-      hoods.find(h => placeKey(h.name).replace(/(DISTRICT|AREA)$/, "") === want);
+    let hood = null;
+    for (const p of places) {
+      const want = placeKey(p);
+      const trimmed = want.replace(/(DISTRICT|AREA)$/, "");
+      hood = hoods.find(h => placeKey(h.name) === want) ||
+        hoods.find(h => placeKey(h.name) === trimmed) ||
+        hoods.find(h => placeKey(h.name).replace(/(DISTRICT|AREA)$/, "") === want);
+      if (hood) break;
+    }
     if (hood) return { ...base, type: "neighborhood", neighborhoodId: hood.id, neighborhood: norm(hood.name) };
-    if (STREET_HINT.test(normStreet(place))) return { ...base, type: "street", street: normStreet(place), inferred: true };
-    return unsupported(`no neighborhood called "${place}" in ${city.name}`);
+    const short = places[places.length - 1];
+    if (STREET_HINT.test(normStreet(short))) return streetRule(short, { inferred: true });
+    return unsupported(`no neighborhood called "${short}" in ${city.name}`);
   }
   return unsupported("unrecognized wording");
+}
+
+const withoutType = s => { const t = s.split(" "); return t.length > 1 && STREET_TYPES.has(t[t.length - 1]) ? t.slice(0, -1).join(" ") : null; };
+
+/**
+ * Parse a set of collections together. A street rule's bare name (its street
+ * without the type) stops counting when it starts another collection street
+ * in the same city: in Detroit "GRAND" could be Grand Blvd. or Grand River
+ * Ave., and Upland counts it for neither.
+ */
+function parseCollections(collections, ctx) {
+  const rules = collections.map(c => parseCollection(c, ctx));
+  const streetRules = rules.filter(r => r.type === "street");
+  for (const r of streetRules) {
+    const others = streetRules.filter(o => o !== r && o.cityId === r.cityId).flatMap(o => o.streets);
+    const noBare = r.streets.filter(s => {
+      const bare = withoutType(s);
+      return bare && others.some(o => o.startsWith(`${bare} `) && withoutType(o) !== bare);
+    });
+    if (noBare.length) r.noBare = noBare;
+  }
+  return rules;
 }
 
 /** Can this property count toward a single-variant rule? (sameCity/sameStreet/distinct are grouped by the optimizer.) */
@@ -137,10 +241,11 @@ function eligible(rule, prop) {
   switch (rule.type) {
     case "any": return true;
     case "city": return prop.cityId === rule.cityId;
-    case "street": return prop.cityId === rule.cityId && prop.street === rule.street;
+    case "street": return prop.cityId === rule.cityId &&
+      (rule.streets || [rule.street]).some(s => streetMatches(s, prop.street, !rule.noBare?.includes(s)));
     case "neighborhood": return prop.cityId === rule.cityId && prop.neighborhoodId === rule.neighborhoodId;
     default: return false;
   }
 }
 
-module.exports = { norm, normStreet, streetOf, parseCollection, eligible, REGIONS };
+module.exports = { norm, normStreet, streetOf, streetMatches, parseCollection, parseCollections, eligible, REGIONS };
