@@ -13,7 +13,7 @@
 // The search is branch and bound over a min-cost-flow relaxation, so a
 // finished run is provably optimal under the model above.
 
-const { streetOf, parseCollection, eligible, REGIONS } = require("./collectionRules");
+const { streetOf, parseCollections, eligible, REGIONS } = require("./collectionRules");
 const { createGraph, minCostFlow } = require("./minCostFlow");
 
 
@@ -289,7 +289,7 @@ function optimize({ properties, collections, cities, neighborhoodsByCity, yieldR
   // properties still earn base yield but can't go into any collection.
   const closed = new Set(closedCityIds);
   const usable = props.filter(p => !closed.has(p.cityId));
-  const rules = collections.map(c => parseCollection(c, { citiesById, neighborhoodsByCity }));
+  const rules = parseCollections(collections, { citiesById, neighborhoodsByCity });
   const rewardPerMonth = v => (rewardMonths > 0 ? (v.rule.reward || 0) / rewardMonths : 0);
 
   const candidates = buildVariants(rules, usable)

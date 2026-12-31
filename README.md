@@ -80,7 +80,7 @@ npm test
 
 ## Tests
 
-105 tests on Node's built-in runner (`node:test` with supertest) covering decoding, price series and outliers, the appraiser, buildings, floors, the optimizer and the API. GitHub Actions runs them on every push and pull request; every change since November 2026 went through a pull request.
+113 tests on Node's built-in runner (`node:test` with supertest) covering decoding, price series and outliers, the appraiser, buildings, floors, the optimizer and its collection rules (checked against what Upland accepted on chain), and the API. GitHub Actions runs them on every push and pull request; every change since November 2026 went through a pull request.
 
 ## How it was built
 

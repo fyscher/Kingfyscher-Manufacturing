@@ -9,7 +9,7 @@ const supertest = require("supertest");
 // database so it can't race tests/users_api.test.js over the same file.
 process.env.DB_PATH = path.join(os.tmpdir(), `kfm-optimizer-test-${process.pid}.db`);
 
-const { streetOf, parseCollection } = require("../utils/collectionRules");
+const { streetOf, parseCollection, parseCollections, eligible } = require("../utils/collectionRules");
 const { optimize, search, evaluate } = require("../utils/collectionOptimizer");
 
 // A slice of the real catalogs (Developers API, 2026-10-30), wording kept verbatim.
@@ -81,6 +81,107 @@ describe("collection rules", () => {
   test("anything ambiguous or curated is flagged, never guessed", () => {
     assert.strictEqual(rule(17).type, "unsupported", "Sunset could be Inner or Outer");
     assert.strictEqual(rule(181).type, "unsupported", "Distilleries are a curated list");
+  });
+});
+
+// Upland's own calls, read off the chain: n21 sets a collection's boost on the
+// properties Upland accepted into it (Jul to Dec 2026). Wording and catalog
+// spellings are verbatim (Developers API 2026-12-28, indexer catalog 2026-11-02).
+describe("collection rules match what Upland accepts", () => {
+  const more = [
+    { id: 5, name: "Fresno" }, { id: 9, name: "Bakersfield" }, { id: 16, name: "Nashville" }, { id: 33, name: "Detroit" },
+    { id: 44, name: "Trenton" }, { id: 70, name: "Miami" }, { id: 94, name: "Frederick" }, { id: 113, name: "Hong Kong" },
+    { id: 117, name: "Madrid" }, { id: 122, name: "Vancouver" }, { id: 137, name: "Florence" }, { id: 138, name: "Omaha" },
+    { id: 144, name: "Istanbul" }, { id: 32, name: "Los Angeles" },
+  ];
+  const hoods = new Map([
+    [9, [{ id: 741, name: "DOWNTOWN" }, { id: 787, name: "WEST BAKERSFIELD" }]],
+    [16, [{ id: 1283, name: "DOWNTOWN" }, { id: 1293, name: "WEST NASHVILLE" }]],
+    [44, [{ id: 2013, name: "DOWNTOWN" }, { id: 2031, name: "SOUTH TRENTON" }]],
+    [137, [{ id: 3088, name: "S. FREDIANO" }, { id: 3089, name: "S. GIOVANNI" }]],
+    [138, [{ id: 3094, name: "DOWNTOWN OMAHA" }]],
+  ]);
+  const c2 = { citiesById: new Map([...cities, ...more].map(c => [c.id, c])), neighborhoodsByCity: hoods };
+  const real = [
+    col(723, "San Frediano", 137, 3, 1.69, "Own any 3 properties in the San Frediano neighborhood."),
+    col(724, "San Giovanni", 137, 3, 1.89, "Own any 3 properties in the San Giovanni neighborhood."),
+    col(491, "South Trenton ", 44, 3, 1.63, "Own any 3 properties in the South Trenton neighborhood."),
+    col(729, "Downtown Omaha", 138, 3, 2.04, "Own any 3 properties in the Downtown Omaha neighborhood."),
+    col(204, "West Nashville", 16, 3, 1.35, "Own any 3 properties in the West Nashville neighborhood."),
+    col(107, "West Bakersfield", 9, 3, 1.25, "Own 3 properties in West Bakersfield"),
+    col(108, "Downtown", 9, 3, 1.4, "Own 3 properties in Downtown Bakersfield"),
+    col(494, "Broad St.", 44, 3, 2.07, "Own 3 properties on Broad St. in Trenton"),
+    col(681, "West 13th Avenue", 122, 3, 1.89, "Own 3 properties on West 13th Avenue."),
+    col(618, "Queen's Road", 113, 3, 2.15, "Own 3 properties on Queen's Road."),
+    col(726, "Borgo San Frediano", 137, 3, 2.57, "Own any 3 Properties on Borgo San Frediano"),
+    col(650, "CALLE MAYOR", 117, 3, 2.55, "Own 3 properties on CALLE MAYOR."),
+    col(56, "The Van Nesses", 5, 3, 1.65, "Own any 3 properties on Van Ness Avenue, N Van Ness Avenue or Van Ness Boulevard."),
+    col(568, "Market St", 94, 3, 1.98, "Own any 3 properties in the Market St.(address must be either N Market St. or S Market St.)"),
+    col(597, "20th St.", 70, 3, 2.13, "Own any 3 Properties on either NW 20th St. or NE 20th St."),
+    col(772, "MESE HODOS", 144, 3, 2.23, "Own any 3 properties on DIVANYOLU CADDE, YENICERILER CADDE or ORDU CADDE."),
+    col(294, "Beach Channel Dr.", 4, 3, 2.24, "Own 3 Properties on Channel Dr."),
+    col(210, "12th Ave South", 16, 3, 2.57, "Own 3 Properties on 12 Avenue South "),
+    col(277, "Grand Blvd.", 33, 3, 1.87, "Own 3 Properties on Grand Blvd. "),
+    col(278, "Grand River Ave.", 33, 3, 1.96, "Own 3 Properties on Grand River Ave. "),
+    col(276, "Chicago Blvd.", 33, 3, 2.4, "Own 3 Properties on Chicago Blvd. "),
+    col(156, "El Camino", 12, 3, 2.6, "Own 3 Properties on El Camino in Santa Clara"),
+    col(20, "Crooked Lombard", 1, 2, 2.75, "Own 2 properties on the iconic crooked part of Lombard St. in San Francisco"),
+    col(38, "Diamond District", 3, 2, 2.68, "Own 2 properties on 47th St. between 5th and 6th Ave (aka Diamond District)"),
+    col(480, "Rodeo Dr.", 32, 3, 2.53, "Own 3 properties on Rodeo Dr.. in Beverly Hills"),
+  ];
+  const all = [...collections, ...real];
+  const rules = parseCollections(all, c2);
+  const r = id => rules[all.findIndex(c => c.id === id)];
+  const takes = (id, address) => { const x = r(id); return eligible(x, { cityId: x.cityId, street: streetOf(address) }); };
+
+  test("a comma ends the street: district and house number don't leak in", () => {
+    assert.deepStrictEqual(["CALLE MAYOR, 4A, CENTRO", "BORGO S FREDIANO, 47", "DIVANYOLU CADDE 21"].map(streetOf),
+      ["CALLE MAYOR", "BORGO S FREDIANO", "DIVANYOLU CADDE"]);
+  });
+
+  test("neighborhoods: the full name first, S. for San, the city word dropped only as a fallback", () => {
+    assert.deepStrictEqual([723, 724, 491, 729, 204, 107, 108].map(id => r(id).neighborhoodId),
+      [3088, 3089, 2031, 3094, 1293, 787, 741]);
+  });
+
+  test("a direction the rule doesn't name is optional; one it names is required", () => {
+    for (const a of ["29 S BROAD ST", "500 N BROAD ST", "12 BROAD ST APT 2"]) assert.ok(takes(494, a), a);
+    assert.ok(!takes(494, "12 BROADWAY"));
+    assert.ok(takes(681, "2150 W 13TH AV"));
+    for (const a of ["2150 E 13TH AV", "2150 13TH AV"]) assert.ok(!takes(681, a), a);
+  });
+
+  test("a trailing direction, district or unit still counts", () => {
+    for (const a of ["3 QUEENS RD W", "88 QUEEN'S RD E", "10 QUEENS RD CENTRAL"]) assert.ok(takes(618, a), a);
+    assert.ok(takes(35, "200 PARK AVENUE SOUTH") && takes(35, "1 PARK AVE S"));
+    assert.ok(!takes(35, "1 PARK PL"));
+    assert.ok(takes(650, "CALLE MAYOR, 4A, CENTRO"));
+    assert.ok(takes(726, "BORGO S FREDIANO, 47"), "San in a street is S. in the address");
+  });
+
+  test("rules that list several streets take any of them and nothing else", () => {
+    for (const a of ["1 N VAN NESS BLVD", "2 VAN NESS AVE", "3 N VAN NESS AVE UNIT 4"]) assert.ok(takes(56, a), a);
+    assert.ok(takes(568, "1 N MARKET ST") && takes(568, "1 S MARKET ST"));
+    assert.ok(!takes(568, "1 E MARKET ST"), "the rule names N and S");
+    assert.ok(takes(597, "1 NW 20TH ST") && !takes(597, "1 SW 20TH ST"));
+    for (const a of ["ORDU CADDE 5", "YENICERILER CADDE 9", "DIVANYOLU CADDE 21"]) assert.ok(takes(772, a), a);
+    assert.ok(!takes(772, "ISTIKLAL CADDE 3"));
+  });
+
+  test("a street-like collection name covers wording that drifted from it", () => {
+    assert.ok(takes(294, "100-10 BEACH CHANNEL DR"));
+    assert.ok(takes(210, "2300 12TH AVE S"));
+    assert.ok(takes(156, "3000 EL CAMINO REAL"), "El Camino is El Camino Real");
+  });
+
+  test("an address without its street type counts, unless the bare name is ambiguous", () => {
+    assert.ok(takes(278, "17000 W GRAND RIVER") && takes(276, "2000 W CHICAGO"));
+    assert.ok(takes(277, "1 W GRAND BLVD"));
+    for (const a of ["4259 GRAND", "100 W GRAND"]) assert.ok(!takes(277, a), `${a}: Grand Blvd. or Grand River Ave.?`);
+  });
+
+  test("part of a street, or a street limited to an area, is flagged instead of guessed", () => {
+    for (const id of [20, 38, 480]) assert.strictEqual(r(id).type, "unsupported", r(id).name);
   });
 });
 
